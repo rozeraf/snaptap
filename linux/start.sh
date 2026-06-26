@@ -2,7 +2,7 @@
 set -e
 
 SELF=$(cd "$(dirname "$0")" && pwd)
-EXE="$SELF/snaptap-linux"
+EXE=/usr/local/bin/snaptap
 SERVICE=/etc/systemd/system/snaptap.service
 
 if [[ ! -x "$EXE" ]]; then
