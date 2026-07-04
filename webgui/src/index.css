@@ -1,0 +1,234 @@
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    font-family: monospace;
+    background: #0a0a0a;
+    color: #d0d0d0;
+    padding: 2rem;
+}
+
+.app {
+    max-width: 1080px;
+    margin: 0 auto;
+    display: grid;
+    gap: 1.5rem;
+}
+
+header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+h1 {
+    font-size: 1.1rem;
+    letter-spacing: 0.15em;
+    color: #888;
+}
+h2 {
+    font-size: 0.8rem;
+    letter-spacing: 0.1em;
+    color: #555;
+    margin-bottom: 0.75rem;
+    text-transform: uppercase;
+}
+
+/* status */
+.status-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 0.85rem;
+}
+.indicator {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+.indicator.on {
+    background: #4ade80;
+    box-shadow: 0 0 8px #4ade8066;
+}
+.indicator.off {
+    background: #333;
+}
+
+/* buttons */
+button {
+    background: transparent;
+    color: #888;
+    border: 1px solid #2a2a2a;
+    padding: 0.25rem 0.7rem;
+    cursor: pointer;
+    font-family: monospace;
+    font-size: 0.8rem;
+    letter-spacing: 0.05em;
+}
+button:hover {
+    border-color: #444;
+    color: #d0d0d0;
+}
+
+/* keyboard wrap */
+.keyboard-wrap {
+    background: #111;
+    border: 1px solid #1e1e1e;
+    padding: 1.25rem 1.25rem 1rem;
+    overflow-x: auto;
+}
+
+.device-name {
+    font-size: 0.7rem;
+    color: #444;
+    margin-bottom: 1rem;
+    letter-spacing: 0.05em;
+}
+
+.keyboard-body {
+    display: flex;
+    align-items: flex-start;
+    gap: 0;
+}
+
+.key-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.key-row {
+    display: flex;
+    gap: 4px;
+}
+
+/* individual key */
+.key {
+    height: 36px;
+    background: #161616;
+    border: 1px solid #252525;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: monospace;
+    font-size: 0.8rem;
+    color: #666;
+    user-select: none;
+    transition:
+        border-color 0.1s,
+        color 0.1s,
+        background 0.1s;
+    flex-shrink: 0;
+}
+
+.key.small {
+    font-size: 0.65rem;
+    letter-spacing: 0.05em;
+}
+
+.key.clickable {
+    cursor: pointer;
+}
+.key.clickable:hover {
+    border-color: #3a3a3a;
+    color: #aaa;
+    background: #1c1c1c;
+}
+
+/* kbd hint bar */
+.kbd-hint {
+    margin-top: 0.75rem;
+    font-size: 0.75rem;
+    min-height: 1.5rem;
+    display: flex;
+    align-items: center;
+}
+
+.confirm-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.dim {
+    color: #444;
+}
+.amber {
+    color: #f59e0b;
+}
+.blue {
+    color: #60a5fa;
+}
+
+.label-input {
+    background: #161616;
+    border: 1px solid #2a2a2a;
+    color: #d0d0d0;
+    font-family: monospace;
+    font-size: 0.75rem;
+    padding: 0.2rem 0.5rem;
+    outline: none;
+    width: 140px;
+}
+.label-input:focus {
+    border-color: #444;
+}
+
+/* pair list */
+.pair-list {
+    background: #111;
+    border: 1px solid #1e1e1e;
+    padding: 1.25rem;
+}
+
+.pair-list-empty {
+    color: #333;
+    font-size: 0.8rem;
+}
+
+.pair {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.45rem 0;
+    border-bottom: 1px solid #161616;
+    font-size: 0.85rem;
+}
+.pair:last-child {
+    border-bottom: none;
+}
+
+.pair-label {
+    color: #888;
+    min-width: 80px;
+}
+.pair-keys {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: #555;
+    font-size: 0.8rem;
+}
+.pair-key {
+    border: 1px solid #2a2a2a;
+    padding: 0.1rem 0.4rem;
+}
+.pair-sep {
+    color: #333;
+}
+.pair-remove {
+    margin-left: auto;
+}
+
+.loading {
+    color: #333;
+    font-size: 0.85rem;
+}
+.error {
+    color: #f87171;
+    font-size: 0.85rem;
+}

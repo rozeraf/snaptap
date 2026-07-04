@@ -1,0 +1,26 @@
+{
+    "name": "snaptap-webgui",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev:server": "bun run --watch server/index.ts",
+        "dev:client": "vite",
+        "dev": "concurrently \"bun run dev:server\" \"bun run dev:client\"",
+        "build": "vite build",
+        "start": "bun run server/index.ts"
+    },
+    "dependencies": {
+        "hono": "^4.6.0",
+        "react": "^18.3.0",
+        "react-dom": "^18.3.0"
+    },
+    "devDependencies": {
+        "@types/bun": "latest",
+        "@types/react": "^18.3.0",
+        "@types/react-dom": "^18.3.0",
+        "@vitejs/plugin-react": "^4.3.0",
+        "concurrently": "^9.0.0",
+        "typescript": "^5.6.0",
+        "vite": "^5.4.0"
+    }
+}
