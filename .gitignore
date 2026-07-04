@@ -38,6 +38,8 @@
 *.exe
 *.out
 *.app
+/snaptap-linux
+
 
 # Build directories
 build/
