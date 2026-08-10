@@ -97,76 +97,78 @@ int main(int argc, char** argv)
     HMODULE hLib;
     if (!loadLib(hLib)) return 1;
 
-    InterceptionContext ctx = ic_create();
-    if (!ctx) {
-        std::cerr << "Context failed. Install Interception driver and reboot.\n";
-        return 1;
-    }
-
-    ic_filter(ctx, isKbd, INTERCEPTION_FILTER_KEY_ALL);
-
-    std::vector<Pair> pairs = {
-        { SC::A,    SC::D,     false },
-        { SC::W,    SC::S,     false },
-        { SC::LEFT, SC::RIGHT, true  },
-        { SC::UP,   SC::DOWN,  true  },
-    };
-
     if (!hidden) std::cout << "Snap Tap active. Ctrl+C to stop.\n";
 
-    InterceptionDevice dev;
-    InterceptionStroke stroke;
-
-    while (ic_receive(ctx, dev = ic_wait(ctx), &stroke, 1) > 0)
-    {
-        if (!ic_iskbd(dev)) {
-            ic_send(ctx, dev, &stroke, 1);
+    // The driver context can disappear during sleep, device reconnects or a
+    // driver reset. Recreate it instead of treating that as a successful exit.
+    for (;;) {
+        InterceptionContext ctx = ic_create();
+        if (!ctx) {
+            if (!hidden) std::cerr << "Context failed; retrying in 2 seconds.\n";
+            Sleep(2000);
             continue;
         }
+        ic_filter(ctx, isKbd, INTERCEPTION_FILTER_KEY_ALL);
 
-        InterceptionKeyStroke ks;
-        std::memcpy(&ks, &stroke, sizeof(ks));
+        std::vector<Pair> pairs = {
+            { SC::A,    SC::D,     false },
+            { SC::W,    SC::S,     false },
+            { SC::LEFT, SC::RIGHT, true  },
+            { SC::UP,   SC::DOWN,  true  },
+        };
+        InterceptionDevice dev;
+        InterceptionStroke stroke;
 
-        const bool ext    = (ks.state & KEY_E0_BIT) != 0;
-        const bool isDown = (ks.state & KEY_UP_BIT) == 0;
-
-        Pair* pair   = nullptr;
-        bool  isKeyA = false;
-
-        for (auto& p : pairs) {
-            if (p.ext != ext) continue;
-            if (p.a == ks.code) { pair = &p; isKeyA = true;  break; }
-            if (p.b == ks.code) { pair = &p; isKeyA = false; break; }
-        }
-
-        if (!pair) {
-            ic_send(ctx, dev, &stroke, 1);
-            continue;
-        }
-
-        bool&    selfDown  = isKeyA ? pair->aDown : pair->bDown;
-        bool&    otherDown = isKeyA ? pair->bDown : pair->aDown;
-        uint16_t otherCode = isKeyA ? pair->b     : pair->a;
-
-        if (isDown) {
-            if (selfDown) {
-                // key repeat - дропаем только если противоположная зажата
-                if (otherDown) continue;
-                // иначе пропускаем как обычный repeat
+        while (ic_receive(ctx, dev = ic_wait(ctx), &stroke, 1) > 0) {
+            if (!ic_iskbd(dev)) {
                 ic_send(ctx, dev, &stroke, 1);
                 continue;
             }
-            selfDown = true;
-            if (otherDown) sendKey(ctx, dev, otherCode, ext, true);
-            ic_send(ctx, dev, &stroke, 1);
-        } else {
-            selfDown = false;
-            ic_send(ctx, dev, &stroke, 1);
-            if (otherDown) sendKey(ctx, dev, otherCode, ext, false);
-        }
-    }
 
-    ic_destroy(ctx);
-    FreeLibrary(hLib);
-    return 0;
+            InterceptionKeyStroke ks;
+            std::memcpy(&ks, &stroke, sizeof(ks));
+
+            const bool ext    = (ks.state & KEY_E0_BIT) != 0;
+            const bool isDown = (ks.state & KEY_UP_BIT) == 0;
+
+            Pair* pair   = nullptr;
+            bool  isKeyA = false;
+
+            for (auto& p : pairs) {
+                if (p.ext != ext) continue;
+                if (p.a == ks.code) { pair = &p; isKeyA = true;  break; }
+                if (p.b == ks.code) { pair = &p; isKeyA = false; break; }
+            }
+
+            if (!pair) {
+                ic_send(ctx, dev, &stroke, 1);
+                continue;
+            }
+
+            bool&    selfDown  = isKeyA ? pair->aDown : pair->bDown;
+            bool&    otherDown = isKeyA ? pair->bDown : pair->aDown;
+            uint16_t otherCode = isKeyA ? pair->b     : pair->a;
+
+            if (isDown) {
+                if (selfDown) {
+                    // key repeat - дропаем только если противоположная зажата
+                    if (otherDown) continue;
+                    // иначе пропускаем как обычный repeat
+                    ic_send(ctx, dev, &stroke, 1);
+                    continue;
+                }
+                selfDown = true;
+                if (otherDown) sendKey(ctx, dev, otherCode, ext, true);
+                ic_send(ctx, dev, &stroke, 1);
+            } else {
+                selfDown = false;
+                ic_send(ctx, dev, &stroke, 1);
+                if (otherDown) sendKey(ctx, dev, otherCode, ext, false);
+            }
+        }
+
+        ic_destroy(ctx);
+        if (!hidden) std::cerr << "Interception stopped; reconnecting in 1 second.\n";
+        Sleep(1000);
+    }
 }

@@ -16,6 +16,7 @@
 #include <string>
 #include <unordered_map>
 #include <algorithm>
+#include <chrono>
 #include <mutex>
 
 // ---------------------------------------------------------------------------
@@ -248,7 +249,8 @@ static void loadConfig() {
 // Signal handlers
 // ---------------------------------------------------------------------------
 
-static volatile bool running = true;
+static volatile sig_atomic_t running = 1;
+static volatile sig_atomic_t outputFailed = 0;
 static void onSignal(int)  { running = false; }
 static void onReload(int)  { reloadFlag = 1;  }
 
@@ -280,13 +282,19 @@ static Device openDevice(const std::string& path) {
     int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK);
     if (fd < 0) return { -1, path, "" };
     if (!isKeyboard(fd)) { close(fd); return { -1, path, "" }; }
+    char name[256] = {};
+    ioctl(fd, EVIOCGNAME(sizeof(name)), name);
+    // A runtime rescan can see our own uinput device. Grabbing it would feed
+    // generated events back into SnapTap and make input appear to hang.
+    if (strcmp(name, "SnapTap Virtual Keyboard") == 0) {
+        close(fd);
+        return { -1, path, "" };
+    }
     if (ioctl(fd, EVIOCGRAB, 1) < 0) {
         std::cerr << "Cannot grab " << path << " - run with sudo\n";
         close(fd);
         return { -1, path, "" };
     }
-    char name[256] = {};
-    ioctl(fd, EVIOCGNAME(sizeof(name)), name);
     return { fd, path, std::string(name) };
 }
 
@@ -342,14 +350,26 @@ static int createVirtual() {
     return ufd;
 }
 
-static void emit(int ufd, uint16_t type, uint16_t code, int32_t val) {
+static bool emit(int ufd, uint16_t type, uint16_t code, int32_t val) {
     struct input_event ev = {};
     ev.type = type; ev.code = code; ev.value = val;
-    write(ufd, &ev, sizeof(ev));
+    while (true) {
+        ssize_t n = write(ufd, &ev, sizeof(ev));
+        if (n == (ssize_t)sizeof(ev)) return true;
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            pollfd pfd = { ufd, POLLOUT, 0 };
+            if (poll(&pfd, 1, 100) > 0) continue;
+        }
+        std::cerr << "uinput write error: "
+                  << (n < 0 ? strerror(errno) : "short write") << "\n";
+        outputFailed = 1;
+        return false;
+    }
 }
 
 static void emitKey(int ufd, int code, int val) {
-    emit(ufd, EV_KEY, code, val);
+    emit(ufd, EV_KEY, static_cast<uint16_t>(code), val);
     emit(ufd, EV_SYN, SYN_REPORT, 0);
 }
 
@@ -359,7 +379,7 @@ static void releaseHeldKeys(int ufd, int devfd) {
     bool any = false;
     for (int code = 0; code < KEY_MAX; code++) {
         if (!testBit(keystate, code)) continue;
-        emit(ufd, EV_KEY, code, 0);
+        emit(ufd, EV_KEY, static_cast<uint16_t>(code), 0);
         any = true;
     }
     if (any) emit(ufd, EV_SYN, SYN_REPORT, 0);
@@ -386,7 +406,7 @@ static void handleKey(int ufd, int code, int val) {
     }
 
     if (!pair) {
-        emit(ufd, EV_KEY, code, val);
+        emit(ufd, EV_KEY, static_cast<uint16_t>(code), val);
         emit(ufd, EV_SYN, SYN_REPORT, 0);
         return;
     }
@@ -424,6 +444,34 @@ static bool tryReopen(Device& dev, int ufd) {
     return true;
 }
 
+static void refreshKeyboards(std::vector<Device>& devs, int ufd) {
+    // Retry known paths first.
+    for (auto& dev : devs) {
+        if (dev.fd < 0) tryReopen(dev, ufd);
+    }
+
+    // A reconnected device is free to receive a different eventN path, so a
+    // fixed startup list is not sufficient.
+    DIR* dir = opendir("/dev/input");
+    if (!dir) return;
+    struct dirent* ent;
+    while ((ent = readdir(dir))) {
+        if (strncmp(ent->d_name, "event", 5) != 0) continue;
+        std::string path = "/dev/input/" + std::string(ent->d_name);
+        auto known = std::find_if(devs.begin(), devs.end(), [&](const Device& d) {
+            return d.path == path;
+        });
+        if (known != devs.end()) continue;
+        auto dev = openDevice(path);
+        if (dev.fd < 0) continue;
+        std::cout << "Grabbed new device: " << dev.path << " (" << dev.name << ")\n";
+        releaseHeldKeys(ufd, dev.fd);
+        devs.push_back(std::move(dev));
+        resetPairs();
+    }
+    closedir(dir);
+}
+
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
@@ -452,11 +500,19 @@ int main() {
 
     std::cout << "Snap Tap active. SIGUSR1 to reload config. Ctrl+C to stop.\n";
 
-    while (running) {
+    int exitCode = 0;
+    auto nextRefresh = std::chrono::steady_clock::now();
+    while (running && !outputFailed) {
         // hot reload
         if (reloadFlag) {
             reloadFlag = 0;
             loadConfig();
+        }
+
+        auto now = std::chrono::steady_clock::now();
+        if (now >= nextRefresh) {
+            refreshKeyboards(devs, ufd);
+            nextRefresh = now + std::chrono::seconds(1);
         }
 
         std::vector<pollfd>  pfds;
@@ -467,23 +523,18 @@ int main() {
             pdevs.push_back(&d);
         }
 
-        if (pfds.empty()) {
-            sleep(1);
-            for (auto& d : devs) tryReopen(d, ufd);
-            continue;
-        }
-
         int ret = poll(pfds.data(), pfds.size(), 1000);
         if (ret < 0) {
             if (errno == EINTR) continue;
             std::cerr << "poll error: " << strerror(errno) << "\n";
+            exitCode = 1;
             break;
         }
         if (ret == 0) continue;
 
         for (size_t i = 0; i < pfds.size(); i++) {
             short rev = pfds[i].revents;
-            if (rev & (POLLERR | POLLHUP)) {
+            if (rev & (POLLERR | POLLHUP | POLLNVAL)) {
                 std::cerr << "Device error on " << pdevs[i]->path << "\n";
                 closeDevice(*pdevs[i]);
                 tryReopen(*pdevs[i], ufd);
@@ -511,9 +562,11 @@ int main() {
         }
     }
 
+    if (outputFailed) exitCode = 1;
+
     std::cout << "\nShutting down.\n";
     for (auto& d : devs) closeDevice(d);
     ioctl(ufd, UI_DEV_DESTROY);
     close(ufd);
-    return 0;
+    return exitCode;
 }

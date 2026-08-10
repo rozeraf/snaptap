@@ -18,7 +18,8 @@ After=multi-user.target
 
 [Service]
 ExecStart=$EXE
-Restart=on-failure
+ExecReload=/bin/kill -USR1 \$MAINPID
+Restart=always
 RestartSec=2
 StandardOutput=journal
 StandardError=journal
@@ -28,6 +29,7 @@ WantedBy=multi-user.target
 EOF
 
 sudo systemctl daemon-reload
-sudo systemctl enable --now snaptap
+sudo systemctl enable snaptap
+sudo systemctl restart snaptap
 
 echo "SnapTap started and added to autostart."
