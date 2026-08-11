@@ -2,11 +2,12 @@ import type { Status } from '../types'
 
 interface Props {
   status: Status | null
+  busy: boolean
   onStart: () => void
   onStop:  () => void
 }
 
-export default function StatusBar({ status, onStart, onStop }: Props) {
+export default function StatusBar({ status, busy, onStart, onStop }: Props) {
   const running = status?.running ?? false
 
   return (
@@ -14,8 +15,8 @@ export default function StatusBar({ status, onStart, onStop }: Props) {
       <span className={`indicator ${running ? 'on' : 'off'}`} />
       <span>{running ? `running (pid ${status?.pid})` : 'stopped'}</span>
       {running
-        ? <button onClick={onStop}>stop</button>
-        : <button onClick={onStart}>start</button>
+        ? <button disabled={busy} onClick={onStop}>{busy ? 'working…' : 'stop'}</button>
+        : <button disabled={busy} onClick={onStart}>{busy ? 'working…' : 'start'}</button>
       }
     </div>
   )

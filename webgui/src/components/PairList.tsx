@@ -44,6 +44,8 @@ export default function PairList({ config, onConfigChange }: Props) {
                         </span>
                         <button
                             className="pair-remove"
+                            disabled={config.pairs.length === 1}
+                            title={config.pairs.length === 1 ? "at least one pair is required" : undefined}
                             onClick={() => remove(i)}
                         >
                             remove

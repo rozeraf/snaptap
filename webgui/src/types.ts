@@ -27,9 +27,3 @@ export interface Status {
   running: boolean
   pid?: number
 }
-
-// websocket message sent from server when a key event occurs (for key picker)
-export interface KeyEvent {
-  type: 'down' | 'up'
-  key: KeyInfo
-}

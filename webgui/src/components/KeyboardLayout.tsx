@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Config, Device } from "../types";
 import type { Pair } from "../types";
 import { BROWSER_TO_LINUX } from "../keymap";
@@ -173,6 +173,10 @@ export default function KeyboardLayout({
 }: Props) {
     const [sel, setSel] = useState<SelectionState>({ phase: "idle" });
     const [pressed, setPressed] = useState<Set<string>>(new Set());
+    const deviceKeys = useMemo(
+        () => new Set(devices.flatMap((d) => d.keys.map((k) => k.name))),
+        [devices],
+    );
 
     // browser key event -> linux name -> highlight
     useEffect(() => {
@@ -182,9 +186,9 @@ export default function KeyboardLayout({
                 e.target instanceof HTMLTextAreaElement
             )
                 return;
-            e.preventDefault();
             const name = BROWSER_TO_LINUX[e.code];
-            if (!name) return;
+            if (!name || !deviceKeys.has(name)) return;
+            e.preventDefault();
             setPressed((prev) => {
                 if (prev.has(name)) return prev;
                 const next = new Set(prev);
@@ -201,17 +205,18 @@ export default function KeyboardLayout({
                 return next;
             });
         }
+        function blur() {
+            setPressed(new Set());
+        }
         window.addEventListener("keydown", down);
         window.addEventListener("keyup", up);
+        window.addEventListener("blur", blur);
         return () => {
             window.removeEventListener("keydown", down);
             window.removeEventListener("keyup", up);
+            window.removeEventListener("blur", blur);
         };
-    }, []);
-
-    const deviceKeys = new Set(
-        devices.flatMap((d) => d.keys.map((k) => k.name)),
-    );
+    }, [deviceKeys]);
 
     const pairMap = new Map<string, number>();
     config.pairs.forEach((p, i) => {
@@ -221,6 +226,7 @@ export default function KeyboardLayout({
 
     function handleKeyClick(name: string) {
         if (!name || !deviceKeys.has(name)) return;
+        if (pairMap.has(name)) return;
         if (sel.phase === "idle") {
             setSel({ phase: "first", a: name });
         } else if (sel.phase === "first") {
@@ -297,7 +303,7 @@ export default function KeyboardLayout({
         const w = (key.w ?? 1) * UNIT - 4;
         if (!key.name)
             return <div key={idx} style={{ width: w, flexShrink: 0 }} />;
-        const clickable = deviceKeys.has(key.name);
+        const clickable = deviceKeys.has(key.name) && !pairMap.has(key.name);
         return (
             <div
                 key={idx}

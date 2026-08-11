@@ -5,42 +5,59 @@ import type { Status } from "../../src/types";
 
 async function systemctl(
     ...args: string[]
-): Promise<{ ok: boolean; out: string }> {
+): Promise<{ ok: boolean; out: string; err: string }> {
     const proc = Bun.spawn(["systemctl", ...args], {
         stdout: "pipe",
         stderr: "pipe",
     });
     await proc.exited;
-    const out = await new Response(proc.stdout).text();
-    return { ok: proc.exitCode === 0, out: out.trim() };
+    const [out, err] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+    ]);
+    return { ok: proc.exitCode === 0, out: out.trim(), err: err.trim() };
+}
+
+async function systemctlOrThrow(...args: string[]): Promise<string> {
+    const result = await systemctl(...args);
+    if (!result.ok) {
+        throw new Error(result.err || `systemctl ${args[0]} failed`);
+    }
+    return result.out;
 }
 
 export async function getStatus(): Promise<Status> {
     const { ok, out } = await systemctl(
         "show",
         "snaptap",
-        "--property=ActiveState,MainPID",
-        "--value",
+        "--property=ActiveState",
+        "--property=MainPID",
     );
     if (!ok) return { running: false };
 
-    const lines = out.split("\n");
-    const active = lines[0]?.trim();
-    const pid = parseInt(lines[1]?.trim() ?? "0", 10);
+    const properties = new Map(
+        out.split("\n").map((line) => {
+            const separator = line.indexOf("=");
+            return separator < 0
+                ? [line, ""]
+                : [line.slice(0, separator), line.slice(separator + 1)];
+        }),
+    );
+    const active = properties.get("ActiveState");
+    const pid = Number.parseInt(properties.get("MainPID") ?? "0", 10);
 
     if (active === "active" && pid > 0) return { running: true, pid };
     return { running: false };
 }
 
 export async function start(): Promise<void> {
-    await systemctl("start", "snaptap");
+    await systemctlOrThrow("start", "snaptap");
 }
 
 export async function stop(): Promise<void> {
-    await systemctl("stop", "snaptap");
+    await systemctlOrThrow("stop", "snaptap");
 }
 
 export async function reload(): Promise<void> {
-    const { ok } = await systemctl("reload-or-restart", "snaptap");
-    if (!ok) await start();
+    await systemctlOrThrow("reload-or-restart", "snaptap");
 }
