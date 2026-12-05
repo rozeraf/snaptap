@@ -241,6 +241,12 @@ pub fn run() -> ExitCode {
         }
 
         for (pfd, mut f) in pfds.iter().zip(&kbds) {
+            // A disconnected device reports HUP/ERR forever, which would spin poll().
+            // Exit with failure so systemd (Restart=on-failure) restarts us and re-grabs.
+            if pfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+                eprintln!("Input device disconnected, exiting to re-grab keyboards.");
+                return ExitCode::FAILURE;
+            }
             if pfd.revents & libc::POLLIN == 0 {
                 continue;
             }
