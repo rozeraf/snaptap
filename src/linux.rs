@@ -1,8 +1,9 @@
 use std::ffi::{CStr, c_int};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -17,6 +18,8 @@ const EV_MAX: usize = 0x1f;
 const KEY_MAX: usize = 0x2ff;
 const SYN_REPORT: u16 = 0;
 const BUS_USB: u16 = 0x03;
+const INPUT_DIR: &str = "/dev/input";
+const VIRTUAL_NAME: &str = "SnapTap Virtual Keyboard";
 
 const KEY_W: u16 = 17;
 const KEY_A: u16 = 30;
@@ -82,51 +85,99 @@ fn is_keyboard(f: &File) -> bool {
         .all(|&k| test_bit(&key, k as usize))
 }
 
+fn device_name(f: &File) -> String {
+    let mut name = [0u8; 256];
+    // SAFETY: buffer length matches the request.
+    unsafe { libc::ioctl(f.as_raw_fd(), eviocgname(name.len()), name.as_mut_ptr()) };
+    CStr::from_bytes_until_nul(&name)
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn try_grab(path: &Path) -> Option<File> {
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    if !is_keyboard(&f) {
+        return None;
+    }
+    let name = device_name(&f);
+    // Our own virtual device looks like a keyboard too; grabbing it would loop events back.
+    if name == VIRTUAL_NAME {
+        return None;
+    }
+
+    // SAFETY: EVIOCGRAB takes an int argument by value.
+    if unsafe { libc::ioctl(f.as_raw_fd(), EVIOCGRAB, 1 as c_int) } < 0 {
+        eprintln!(
+            "Cannot grab {} - add user to 'input' group or run with sudo",
+            path.display()
+        );
+        return None;
+    }
+
+    println!("Grabbed: {} ({name})", path.display());
+    Some(f)
+}
+
 fn open_keyboards() -> Vec<File> {
-    let entries = match fs::read_dir("/dev/input") {
+    let entries = match fs::read_dir(INPUT_DIR) {
         Ok(e) => e,
         Err(e) => {
-            eprintln!("Cannot open /dev/input: {e}");
+            eprintln!("Cannot open {INPUT_DIR}: {e}");
             return Vec::new();
         }
     };
 
-    let mut kbds = Vec::new();
-    for ent in entries.flatten() {
-        if !ent.file_name().to_string_lossy().starts_with("event") {
-            continue;
-        }
-        let path = ent.path();
-        let Ok(f) = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&path)
-        else {
-            continue;
-        };
-        if !is_keyboard(&f) {
-            continue;
-        }
+    entries
+        .flatten()
+        .filter(|ent| ent.file_name().to_string_lossy().starts_with("event"))
+        .filter_map(|ent| try_grab(&ent.path()))
+        .collect()
+}
 
-        // SAFETY: EVIOCGRAB takes an int argument by value.
-        if unsafe { libc::ioctl(f.as_raw_fd(), EVIOCGRAB, 1 as c_int) } < 0 {
-            eprintln!(
-                "Cannot grab {} - add user to 'input' group or run with sudo",
-                path.display()
-            );
-            continue;
+fn watch_input_dir() -> Option<File> {
+    // SAFETY: plain syscalls; the fd is owned by the returned File.
+    unsafe {
+        let fd = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
+        if fd < 0 {
+            return None;
         }
-
-        let mut name = [0u8; 256];
-        // SAFETY: buffer length matches the request.
-        unsafe { libc::ioctl(f.as_raw_fd(), eviocgname(name.len()), name.as_mut_ptr()) };
-        let name = CStr::from_bytes_until_nul(&name)
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        println!("Grabbed: {} ({name})", path.display());
-        kbds.push(f);
+        let f = File::from(OwnedFd::from_raw_fd(fd));
+        if libc::inotify_add_watch(fd, c"/dev/input".as_ptr(), libc::IN_CREATE) < 0 {
+            return None;
+        }
+        Some(f)
     }
-    kbds
+}
+
+/// Drains pending inotify events and returns newly created /dev/input/event* paths.
+fn created_devices(mut ino: &File) -> Vec<PathBuf> {
+    const HDR: usize = mem::size_of::<libc::inotify_event>();
+    let mut buf = [0u8; 4096];
+    let mut paths = Vec::new();
+    while let Ok(n) = ino.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        let mut off = 0;
+        while off + HDR <= n {
+            // SAFETY: the kernel writes whole inotify_event records.
+            let ev: libc::inotify_event =
+                unsafe { ptr::read_unaligned(buf[off..].as_ptr().cast()) };
+            let name_end = (off + HDR + ev.len as usize).min(n);
+            if let Ok(name) = CStr::from_bytes_until_nul(&buf[off + HDR..name_end]) {
+                let name = name.to_string_lossy();
+                if name.starts_with("event") {
+                    paths.push(Path::new(INPUT_DIR).join(&*name));
+                }
+            }
+            off += HDR + ev.len as usize;
+        }
+    }
+    paths
 }
 
 // --- virtual device ---
@@ -155,7 +206,7 @@ fn create_virtual() -> Option<File> {
         us.id.bustype = BUS_USB;
         us.id.vendor = 0x1234;
         us.id.product = 0x5678;
-        for (dst, &src) in us.name.iter_mut().zip(b"SnapTap Virtual Keyboard") {
+        for (dst, &src) in us.name.iter_mut().zip(VIRTUAL_NAME.as_bytes()) {
             *dst = src as libc::c_char;
         }
 
@@ -202,7 +253,7 @@ pub fn run() -> ExitCode {
     }
 
     // Closing the fds releases the grabs and destroys the virtual device.
-    let kbds = open_keyboards();
+    let mut kbds = open_keyboards();
     if kbds.is_empty() {
         eprintln!("No keyboards found or none could be grabbed.");
         return ExitCode::FAILURE;
@@ -215,14 +266,11 @@ pub fn run() -> ExitCode {
     // wait for virtual device to appear in /dev/input
     thread::sleep(Duration::from_millis(100));
 
-    let mut pfds: Vec<libc::pollfd> = kbds
-        .iter()
-        .map(|f| libc::pollfd {
-            fd: f.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        })
-        .collect();
+    // Watch after the virtual device exists so its own creation isn't reported.
+    let Some(ino) = watch_input_dir() else {
+        eprintln!("Cannot watch {INPUT_DIR} for new devices");
+        return ExitCode::FAILURE;
+    };
 
     let mut tap = SnapTap::new(&[
         (KEY_A, KEY_D),
@@ -235,12 +283,21 @@ pub fn run() -> ExitCode {
 
     let mut buf = [0u8; mem::size_of::<libc::input_event>()];
     while RUNNING.load(Ordering::Relaxed) {
+        let mut pfds: Vec<libc::pollfd> = std::iter::once(&ino)
+            .chain(&kbds)
+            .map(|f| libc::pollfd {
+                fd: f.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            })
+            .collect();
+
         // SAFETY: pfds is a valid array of pollfd of the given length.
         if unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, 100) } <= 0 {
             continue;
         }
 
-        for (pfd, mut f) in pfds.iter().zip(&kbds) {
+        for (pfd, mut f) in pfds[1..].iter().zip(&kbds) {
             // A disconnected device reports HUP/ERR forever, which would spin poll().
             // Exit with failure so systemd (Restart=on-failure) restarts us and re-grabs.
             if pfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
@@ -268,6 +325,10 @@ pub fn run() -> ExitCode {
                     _ => emit(&out, ev.type_, ev.code, ev.value),
                 }
             }
+        }
+
+        if pfds[0].revents & libc::POLLIN != 0 {
+            kbds.extend(created_devices(&ino).iter().filter_map(|p| try_grab(p)));
         }
     }
 
