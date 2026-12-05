@@ -2,12 +2,12 @@
 set -e
 
 SELF=$(cd "$(dirname "$0")" && pwd)
-EXE="$SELF/snaptap-linux"
+EXE="$SELF/target/release/snaptap"
 SERVICE=/etc/systemd/system/snaptap.service
 
 if [[ ! -x "$EXE" ]]; then
-    echo "snaptap-linux not found or not executable at $EXE"
-    echo "Build first: g++ -O2 -std=c++17 -o snaptap-linux snaptap-linux.cpp"
+    echo "snaptap not found or not executable at $EXE"
+    echo "Build first: cargo build --release"
     exit 1
 fi
 
