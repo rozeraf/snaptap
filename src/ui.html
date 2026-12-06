@@ -21,6 +21,7 @@
     --radius: 14px;
     --u: 44px;
     --gap: 6px;
+    --key-bg: #1c2029;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; }
@@ -32,76 +33,78 @@
   }
   button { font: inherit; color: inherit; }
   code, .mono { font-family: ui-monospace, "JetBrains Mono", "Fira Code", monospace; }
+  [hidden] { display: none !important; }
 
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 24px 48px; }
+  .wrap { max-width: 1140px; margin: 0 auto; padding: 28px 24px 48px; }
 
-  header.top {
-    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
-    margin-bottom: 24px;
-  }
+  /* header */
+  header.top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
   .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
   .brand svg { width: 30px; height: 30px; }
   .status {
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 6px 12px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 5px 14px 5px 6px; border-radius: 999px;
     background: var(--panel); border: 1px solid var(--line);
     color: var(--muted); font-size: 13px;
   }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
-  .status.on { color: var(--text); }
-  .status.on .dot { background: var(--green); box-shadow: 0 0 0 4px rgba(74, 222, 128, .15); }
-  .status.err .dot { background: var(--red); box-shadow: 0 0 0 4px rgba(248, 113, 113, .15); }
+  .status b { color: var(--text); font-weight: 600; }
+  .status.err { padding-left: 14px; }
+  .status.err b { color: var(--red); }
   .spacer { flex: 1; }
-  .actions { display: flex; gap: 10px; }
+  .menu-wrap { position: relative; }
+  .menu {
+    position: absolute; right: 0; top: calc(100% + 8px); z-index: 5; width: 300px; padding: 6px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, .45);
+  }
+  .menu-item {
+    display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 10px 12px; text-align: left;
+    border: 0; border-radius: 8px; background: transparent; cursor: pointer;
+  }
+  .menu-item:hover { background: var(--panel-2); }
+  .menu-item b { font-weight: 600; }
+  .menu-item span { color: var(--muted); font-size: 12px; }
+  .menu-item.danger b { color: var(--red); }
 
   .btn {
     display: inline-flex; align-items: center; gap: 8px;
     padding: 9px 16px; border-radius: 10px; cursor: pointer;
     background: var(--panel-2); border: 1px solid var(--line);
-    font-weight: 550; transition: background .15s, border-color .15s, transform .05s;
+    font-weight: 550; transition: background .15s, border-color .15s;
   }
   .btn:hover { background: #232836; border-color: #333a4a; }
-  .btn:active { transform: translateY(1px); }
-  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.small { padding: 5px 12px; font-size: 13px; }
+  .btn.icon { padding: 7px 10px; }
+  .btn.icon svg { width: 18px; height: 18px; }
+  .btn.danger { background: var(--red); border-color: var(--red); color: #0d0f14; }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #0d0f14; }
-  .btn.primary:hover { background: #95afff; }
-  .btn.danger { color: var(--red); border-color: rgba(248, 113, 113, .35); background: rgba(248, 113, 113, .06); }
-  .btn.danger:hover { background: rgba(248, 113, 113, .14); }
-  .btn.danger.solid { background: var(--red); color: #0d0f14; border-color: var(--red); }
-  .btn svg { width: 16px; height: 16px; }
+
+  .switch {
+    position: relative; width: 40px; height: 23px; flex: none; cursor: pointer; padding: 0;
+    border-radius: 999px; border: 0; background: #2a3040; transition: background .2s;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 3px; left: 3px; width: 17px; height: 17px;
+    border-radius: 50%; background: #cfd5e2; transition: transform .2s, background .2s;
+  }
+  .switch.on { background: var(--green); }
+  .switch.on::after { transform: translateX(17px); background: #0d0f14; }
+  .switch:disabled { opacity: .4; cursor: default; }
 
   .card {
     background: color-mix(in srgb, var(--panel) 92%, transparent);
-    border: 1px solid var(--line); border-radius: var(--radius);
-    padding: 20px; backdrop-filter: blur(6px);
+    border: 1px solid var(--line); border-radius: var(--radius); padding: 20px;
   }
   .card + .card, .grid { margin-top: 18px; }
   .grid > .card { margin-top: 0; }
-  .card-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; }
+  .card-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
   h2 { margin: 0; font-size: 15px; font-weight: 600; }
   .hint { margin: 0; color: var(--muted); font-size: 13px; }
-  .grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; }
-  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } :root { --u: 36px; --gap: 4px; } }
+  .grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } :root { --u: 36px; --gap: 4px; } }
 
-  /* keyboard */
-  .kbd-scroll { overflow-x: auto; padding: 4px 0; }
-  .kbd { position: relative; margin: 0 auto; }
-  .key {
-    position: absolute; cursor: pointer; user-select: none; padding: 0;
-    display: flex; align-items: center; justify-content: center;
-    border-radius: 8px; border: 1px solid #2a3040; border-bottom-width: 3px;
-    background: linear-gradient(#1f2430, #1a1e28);
-    color: #c9cfdd; font-size: 13px; font-weight: 550;
-    transition: transform .06s, background .15s, border-color .15s, box-shadow .15s;
-  }
-  .key.small { font-size: 11px; color: var(--muted); }
-  .key > span:first-child { max-width: calc(100% - 6px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .key:hover { border-color: #3a4256; background: linear-gradient(#252b39, #1e2330); }
-  .key:active { transform: translateY(1px); }
-  .key.blank, .key.blank:hover { cursor: default; opacity: .3; background: linear-gradient(#1f2430, #1a1e28); border-color: #2a3040; }
-
+  /* layout tabs */
   .tabs { display: flex; gap: 2px; margin-left: auto; padding: 3px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
-  .tabs[hidden] { display: none; }
   .tab {
     display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: 0; border-radius: 7px;
     background: transparent; color: var(--muted); font-size: 13px; font-weight: 550; cursor: pointer;
@@ -109,39 +112,74 @@
   .tab:hover { color: var(--text); }
   .tab.on { background: var(--panel-2); color: var(--text); }
   .badge { font-size: 10px; font-weight: 700; letter-spacing: .04em; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+
+  /* pick banner */
+  .banner {
+    display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 10px 12px 10px 16px;
+    border-radius: 10px; background: color-mix(in srgb, var(--c, var(--accent)) 14%, var(--panel));
+    border: 1px solid color-mix(in srgb, var(--c, var(--accent)) 50%, transparent);
+  }
+  .banner .text { flex: 1; }
+  .banner .text .muted { color: var(--muted); }
+
+  /* keyboard */
+  .kbd-scroll { overflow-x: auto; padding: 6px 0; }
+  .kbd { position: relative; margin: 0 auto; }
+  .key {
+    position: absolute; cursor: pointer; user-select: none; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 8px; border: 1px solid #2a3040; border-bottom-width: 3px;
+    background: var(--key-bg) linear-gradient(#1f2430, #1a1e28);
+    color: #c9cfdd; font-size: 13px; font-weight: 550;
+    transition: background-color .15s, border-color .15s, opacity .15s;
+  }
+  .key > .label { max-width: calc(100% - 4px); overflow: hidden; text-align: center; line-height: 1.1; overflow-wrap: anywhere; }
+  .key.small { font-size: 11px; }
+  .key.tiny { font-size: 9.5px; }
+  .key:hover { border-color: #3a4256; background-image: linear-gradient(#252b39, #1e2330); }
+  .key.blank, .key.blank:hover { cursor: default; opacity: .3; background-image: linear-gradient(#1f2430, #1a1e28); border-color: #2a3040; }
+  .key.paired {
+    color: #0d0f14; border-color: color-mix(in srgb, var(--c) 70%, black);
+    background: var(--c); font-weight: 650;
+  }
+  .key .partner {
+    position: absolute; right: 4px; bottom: 1px; font-size: 10px; font-weight: 800; line-height: 1.2;
+    color: color-mix(in srgb, #0d0f14 75%, var(--c));
+  }
+  .key.unavailable { opacity: .22; cursor: not-allowed; }
+  .key.picked {
+    background: var(--c); color: #0d0f14; border-color: #fff;
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c);
+    animation: pulse 1.1s ease-in-out infinite;
+  }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 2px var(--bg), 0 0 0 7px color-mix(in srgb, var(--c) 35%, transparent); } }
+  .key.flash { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c); }
+  /* Live state switches instantly: a fading background under already-dark text made short taps unreadable. */
+  .key.down {
+    background: #f4f6fb; color: #0d0f14; border-color: #fff; border-bottom-width: 1px; transform: translateY(2px);
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c, var(--accent)), 0 0 22px color-mix(in srgb, var(--c, var(--accent)) 55%, transparent);
+    transition: none;
+  }
+  .key.down .partner { color: #0d0f14; opacity: .55; }
+  .key.suppressed {
+    border-bottom-width: 1px; transform: translateY(2px); opacity: .45;
+    outline: 2px dashed var(--c, var(--accent)); outline-offset: 2px; transition: none;
+  }
+  .legend { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 22px; margin-top: 16px; color: var(--muted); font-size: 12px; }
+  .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: -3px; margin-right: 7px; }
+  .legend .l-pair { background: linear-gradient(135deg, #7c9cff 50%, #f472b6 50%); }
+  .legend .l-down { background: #f4f6fb; box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent); }
+  .legend .l-sup { background: var(--panel-2); outline: 2px dashed var(--accent); outline-offset: 1px; opacity: .7; }
+
   .via-bar {
     display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 14px; padding: 12px 14px;
     border-radius: 10px; border: 1px dashed var(--line); background: var(--bg); color: var(--muted); font-size: 12px;
   }
-  .via-bar[hidden] { display: none; }
   .via-bar .disclaimer { flex-basis: 100%; }
   .via-bar strong { color: #fbbf24; font-weight: 600; }
   .via-bar .via-error { color: var(--red); }
   .via-bar label { display: inline-flex; align-items: center; gap: 7px; color: var(--text); }
   .via-bar select { padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; }
-  .key.paired {
-    color: #0d0f14; border-color: color-mix(in srgb, var(--c) 70%, black);
-    background: var(--c); font-weight: 650;
-  }
-  .key.paired .partner {
-    position: absolute; right: 4px; bottom: 1px; font-size: 9px; font-weight: 600; opacity: .65;
-  }
-  .key.down {
-    background: #f4f6fb; color: #0d0f14; border-color: #fff;
-    border-bottom-width: 1px; transform: translateY(2px);
-    box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c, var(--accent)), 0 0 22px color-mix(in srgb, var(--c, var(--accent)) 55%, transparent);
-  }
-  .key.suppressed {
-    border-bottom-width: 1px; transform: translateY(2px); opacity: .5;
-    outline: 2px dashed var(--c, var(--accent)); outline-offset: 2px;
-  }
-  .legend { display: flex; justify-content: center; gap: 22px; margin-top: 16px; color: var(--muted); font-size: 12px; }
-  .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: -3px; margin-right: 7px; }
-  .legend .l-down { background: #f4f6fb; box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent); }
-  .legend .l-sup { background: var(--panel-2); outline: 2px dashed var(--accent); outline-offset: 1px; opacity: .7; }
-  .key.selected { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); animation: pulse 1.2s ease-in-out infinite; }
-  .key.flash { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c); }
-  @keyframes pulse { 50% { box-shadow: 0 0 0 2px var(--bg), 0 0 0 6px color-mix(in srgb, var(--accent) 40%, transparent); } }
 
   /* pairs */
   ul { list-style: none; margin: 0; padding: 0; }
@@ -158,19 +196,23 @@
     background: var(--panel-2); border: 1px solid var(--line); border-bottom-width: 2px;
     font-size: 12px; font-weight: 600;
   }
+  button.cap { cursor: pointer; transition: border-color .15s, background .15s; }
+  button.cap:hover { border-color: var(--c, var(--accent)); background: color-mix(in srgb, var(--c, var(--accent)) 15%, var(--panel-2)); }
+  button.cap.picked { border-color: var(--c); background: var(--c); color: #0d0f14; }
   .arrow { color: var(--dim); }
-  .label {
+  .label-input {
     flex: 1; min-width: 0; padding: 6px 10px; border-radius: 8px;
     background: transparent; border: 1px solid transparent; color: var(--text); font: inherit;
   }
-  .label::placeholder { color: var(--dim); }
-  .label:hover { border-color: var(--line); }
-  .label:focus { outline: none; border-color: var(--accent); background: var(--bg); }
+  .label-input::placeholder { color: var(--dim); }
+  .label-input:hover { border-color: var(--line); }
+  .label-input:focus { outline: none; border-color: var(--accent); background: var(--bg); }
   .icon-btn {
-    width: 30px; height: 30px; border-radius: 8px; border: 0; cursor: pointer;
+    width: 30px; height: 30px; border-radius: 8px; border: 0; cursor: pointer; flex: none;
     background: transparent; color: var(--dim); display: grid; place-items: center;
   }
-  .icon-btn:hover { background: rgba(248, 113, 113, .12); color: var(--red); }
+  .icon-btn:hover { background: var(--panel-2); color: var(--text); }
+  .icon-btn.del:hover { background: rgba(248, 113, 113, .12); color: var(--red); }
   .icon-btn svg { width: 15px; height: 15px; }
   .empty { color: var(--muted); padding: 14px 10px; font-size: 13px; }
 
@@ -181,51 +223,48 @@
   }
   .devices li + li { margin-top: 4px; }
   .devices li.active { background: color-mix(in srgb, var(--accent) 13%, transparent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); transition: none; }
-  .devices li.off .dev-icon, .devices li.off .dev-text { opacity: .45; }
-  .dev-text { flex: 1; min-width: 0; }
-  .dev-name, .dev-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .last-key:empty { display: none; }
-  .switch {
-    position: relative; width: 40px; height: 23px; flex: none; cursor: pointer;
-    border-radius: 999px; border: 0; background: #2a3040; transition: background .2s;
-  }
-  .switch::after {
-    content: ""; position: absolute; top: 3px; left: 3px; width: 17px; height: 17px;
-    border-radius: 50%; background: #cfd5e2; transition: transform .2s, background .2s;
-  }
-  .switch.on { background: var(--accent); }
-  .switch.on::after { transform: translateX(17px); background: #0d0f14; }
-  .dev-icon { width: 34px; height: 34px; border-radius: 9px; background: var(--panel-2); display: grid; place-items: center; color: var(--accent); flex: none; }
+  .devices li.off .dev-icon, .devices li.off .dev-name { opacity: .5; }
+  .dev-icon { width: 34px; height: 34px; border-radius: 9px; background: var(--panel-2); display: grid; place-items: center; color: var(--accent); flex: none; cursor: help; }
   .dev-icon svg { width: 18px; height: 18px; }
-  .dev-name { font-weight: 550; }
-  .dev-path { color: var(--muted); font-size: 12px; }
+  .dev-text { flex: 1; min-width: 0; }
+  .dev-name-row { display: flex; align-items: center; gap: 4px; }
+  .dev-name { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dev-name-row .icon-btn { width: 24px; height: 24px; opacity: 0; }
+  .devices li:hover .dev-name-row .icon-btn, .dev-name-row .icon-btn:focus { opacity: 1; }
+  .dev-name-input { flex: 1; min-width: 0; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--accent); background: var(--bg); color: var(--text); font: inherit; font-weight: 550; }
+  .dev-sub { color: var(--muted); font-size: 12px; }
+  .dev-sub.warn { color: #fbbf24; }
+  .last-key:empty { display: none; }
+  .apply { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; cursor: pointer; flex: none; }
 
   /* toast, overlay, dialog */
   .toast {
-    position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px);
-    padding: 10px 16px; border-radius: 10px; max-width: min(560px, 90vw);
+    position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); z-index: 20;
+    display: flex; align-items: center; gap: 14px;
+    padding: 10px 12px 10px 16px; border-radius: 10px; max-width: min(560px, 90vw);
     background: #2a1517; border: 1px solid rgba(248, 113, 113, .4); color: #fecaca;
     opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s;
   }
   .toast.info { background: var(--panel-2); border-color: var(--line); color: var(--text); }
-  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  .toast button { border: 0; background: transparent; color: var(--accent); font-weight: 650; cursor: pointer; padding: 4px 6px; }
   .overlay {
     position: fixed; inset: 0; display: grid; place-items: center;
     background: rgba(8, 9, 12, .82); backdrop-filter: blur(6px); z-index: 10;
   }
-  .overlay[hidden] { display: none; }
   .overlay-box { text-align: center; max-width: 420px; padding: 32px; }
   .overlay-box h2 { font-size: 20px; margin-bottom: 10px; }
   .overlay-box p { color: var(--muted); margin: 6px 0; }
   .overlay-box code { display: inline-block; margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); color: var(--text); }
   dialog {
     border: 1px solid var(--line); border-radius: var(--radius); padding: 24px;
-    background: var(--panel); color: var(--text); max-width: 400px;
+    background: var(--panel); color: var(--text); max-width: 420px;
   }
   dialog::backdrop { background: rgba(8, 9, 12, .7); backdrop-filter: blur(3px); }
   dialog h2 { font-size: 17px; margin-bottom: 8px; }
   dialog p { color: var(--muted); margin: 0 0 20px; }
-  dialog .actions { justify-content: flex-end; }
+  dialog .actions { display: flex; justify-content: flex-end; gap: 10px; }
+
 </style>
 </head>
 <body>
@@ -235,38 +274,50 @@
       <svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#7c9cff"/><path d="M9 12h14l-4-4M23 20H9l4 4" stroke="#0d0f14" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
       snaptap
     </div>
-    <div class="status" id="status"><span class="dot"></span><span id="status-text">connecting…</span></div>
+    <div class="status" id="status">
+      <button class="switch" id="toggle" disabled></button>
+      <span>Snap tap <b id="status-text">connecting…</b></span>
+    </div>
     <div class="spacer"></div>
-    <div class="actions">
-      <button class="btn" id="toggle" disabled>…</button>
-      <button class="btn danger" id="kill">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
-        Kill
+    <div class="menu-wrap">
+      <button class="btn icon" id="menu-btn" title="More" aria-haspopup="menu">
+        <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
       </button>
+      <div class="menu" id="menu" role="menu" hidden>
+        <button class="menu-item danger" id="kill" role="menuitem">
+          <b>Stop snaptap service…</b>
+          <span>Ends the daemon and this page. Keyboards go back to normal until the service is started again.</span>
+        </button>
+      </div>
     </div>
   </header>
 
   <section class="card">
     <div class="card-head">
       <h2>Keyboard</h2>
-      <p class="hint" id="hint">Click two keys to pair them. Press keys to see them live.</p>
-      <div class="tabs" id="tabs" hidden></div>
+      <p class="hint">Click two keys to pair them. Press keys to see them live.</p>
+      <div class="tabs" id="tabs"></div>
+    </div>
+    <div class="banner" id="banner" hidden>
+      <span class="text" id="banner-text"></span>
+      <button class="btn small" id="banner-cancel">Cancel</button>
     </div>
     <div class="kbd-scroll"><div class="kbd" id="kbd"></div></div>
     <div class="legend">
+      <span><i class="l-pair"></i>paired (small letter: its opposing key)</span>
       <span><i class="l-down"></i>pressed</span>
-      <span><i class="l-sup"></i>held, suppressed by snap tap</span>
+      <span><i class="l-sup"></i>held, but released by snap tap because its opposing key was pressed later</span>
     </div>
     <div class="via-bar" id="via-bar" hidden></div>
   </section>
 
   <div class="grid">
     <section class="card">
-      <div class="card-head"><h2>Pairs</h2><p class="hint">When both keys are held, only the last one pressed counts.</p></div>
+      <div class="card-head"><h2>Pairs</h2><p class="hint">When both keys are held, only the last one pressed counts. Click a key here to change it.</p></div>
       <ul class="pairs" id="pairs"></ul>
     </section>
     <section class="card">
-      <div class="card-head"><h2>Devices</h2><p class="hint">Press a key to see which device sends it. Switch off anything that isn't a keyboard.</p></div>
+      <div class="card-head"><h2>Devices</h2><p class="hint">Press a key to see which device sends it. Turning snap tap off for a device never blocks it; it just works without snap tap.</p></div>
       <ul class="devices" id="devices"></ul>
     </section>
   </div>
@@ -276,18 +327,18 @@
 
 <div class="overlay" id="overlay" hidden>
   <div class="overlay-box">
-    <h2 id="overlay-title">snaptap stopped</h2>
-    <p id="overlay-text">The daemon and this UI are no longer running. Keyboards work normally.</p>
+    <h2>snaptap stopped</h2>
+    <p>The daemon and this UI are no longer running. Keyboards work normally.</p>
     <code>sudo systemctl start snaptap</code>
   </div>
 </div>
 
 <dialog id="confirm">
-  <h2>Kill snaptap?</h2>
-  <p>The daemon stops completely and this page goes offline. Keyboards return to normal until the service is started again.</p>
+  <h2>Stop the snaptap service?</h2>
+  <p>The daemon stops completely and this page goes offline. Keyboards return to normal until you run <code>sudo systemctl start snaptap</code> or reboot. To pause snap tap but keep the page, use the switch next to the status instead.</p>
   <div class="actions">
-    <button class="btn" value="cancel" id="confirm-cancel">Cancel</button>
-    <button class="btn danger solid" id="confirm-kill">Kill</button>
+    <button class="btn" id="confirm-cancel">Cancel</button>
+    <button class="btn danger" id="confirm-kill">Stop service</button>
   </div>
 </dialog>
 
@@ -296,9 +347,10 @@
 
 const COLORS = ["#7c9cff", "#f472b6", "#4ade80", "#fbbf24", "#a78bfa", "#22d3ee", "#fb923c", "#f87171"];
 const ICON_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const ICON_PEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
 const ICON_KBD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>';
 
-// Standard full-size ANSI board in key units: strings are keys, numbers are gaps,
+// Keyboard layouts in key units: strings are keys, numbers are gaps,
 // [name, w, h] for wide/tall keys. Labels come from /api/keys.
 function board(rows) {
   const keys = [];
@@ -315,27 +367,42 @@ function board(rows) {
 }
 const K = (s) => s.split(" ").map((n) => "KEY_" + n);
 const W = (s, w) => K(s).map((n) => [n, w]);
-const STANDARD = board([
-  [0, ["KEY_ESC", 1, ...K("F1 F2 F3 F4"), .5, ...K("F5 F6 F7 F8"), .5, ...K("F9 F10 F11 F12"), .25, ...K("SYSRQ SCROLLLOCK")]],
-  [1.5, [...K("GRAVE 1 2 3 4 5 6 7 8 9 0 MINUS EQUAL"), ["KEY_BACKSPACE", 2], .25, ...K("INSERT HOME PAGEUP"), .25, ...K("NUMLOCK KPSLASH KPASTERISK KPMINUS")]],
+const ROW_F = [0, ["KEY_ESC", 1, ...K("F1 F2 F3 F4"), .5, ...K("F5 F6 F7 F8"), .5, ...K("F9 F10 F11 F12"), .25, ...K("SYSRQ SCROLLLOCK")]];
+const ROW_NUM = [1.5, [...K("GRAVE 1 2 3 4 5 6 7 8 9 0 MINUS EQUAL"), ["KEY_BACKSPACE", 2], .25, ...K("INSERT HOME PAGEUP"), .25, ...K("NUMLOCK KPSLASH KPASTERISK KPMINUS")]];
+const ROW_BOTTOM = [5.5, [...W("LEFTCTRL LEFTMETA LEFTALT", 1.25), ["KEY_SPACE", 6.25], ...W("RIGHTALT RIGHTMETA COMPOSE RIGHTCTRL", 1.25), .25, ...K("LEFT DOWN RIGHT"), .25, ["KEY_KP0", 2], "KEY_KPDOT"]];
+const ANSI = board([
+  ROW_F, ROW_NUM,
   [2.5, [["KEY_TAB", 1.5], ...K("Q W E R T Y U I O P LEFTBRACE RIGHTBRACE"), ["KEY_BACKSLASH", 1.5], .25, ...K("DELETE END PAGEDOWN"), .25, ...K("KP7 KP8 KP9"), ["KEY_KPPLUS", 1, 2]]],
   [3.5, [["KEY_CAPSLOCK", 1.75], ...K("A S D F G H J K L SEMICOLON APOSTROPHE"), ["KEY_ENTER", 2.25], 3.5, ...K("KP4 KP5 KP6")]],
   [4.5, [["KEY_LEFTSHIFT", 2.25], ...K("Z X C V B N M COMMA DOT SLASH"), ["KEY_RIGHTSHIFT", 2.75], 1.25, "KEY_UP", 1.25, ...K("KP1 KP2 KP3"), ["KEY_KPENTER", 1, 2]]],
-  [5.5, [...W("LEFTCTRL LEFTMETA LEFTALT", 1.25), ["KEY_SPACE", 6.25], ...W("RIGHTALT RIGHTMETA COMPOSE RIGHTCTRL", 1.25), .25, ...K("LEFT DOWN RIGHT"), .25, ["KEY_KP0", 2], "KEY_KPDOT"]],
+  ROW_BOTTOM,
 ]);
+// ISO: tall Enter, the extra key next to the short left Shift, and the
+// backslash key (#~ on many ISO boards) moved next to Enter.
+const ISO = board([
+  ROW_F, ROW_NUM,
+  [2.5, [["KEY_TAB", 1.5], ...K("Q W E R T Y U I O P LEFTBRACE RIGHTBRACE"), .25, ["KEY_ENTER", 1.25, 2], .25, ...K("DELETE END PAGEDOWN"), .25, ...K("KP7 KP8 KP9"), ["KEY_KPPLUS", 1, 2]]],
+  [3.5, [["KEY_CAPSLOCK", 1.75], ...K("A S D F G H J K L SEMICOLON APOSTROPHE BACKSLASH"), 4.75, ...K("KP4 KP5 KP6")]],
+  [4.5, [["KEY_LEFTSHIFT", 1.25], ...K("102ND Z X C V B N M COMMA DOT SLASH"), ["KEY_RIGHTSHIFT", 2.75], 1.25, "KEY_UP", 1.25, ...K("KP1 KP2 KP3"), ["KEY_KPENTER", 1, 2]]],
+  ROW_BOTTOM,
+]);
+const BUILTIN = { standard: ["ANSI", ANSI], iso: ["ISO", ISO] };
 const ARROWS = { KEY_UP: "↑", KEY_DOWN: "↓", KEY_LEFT: "←", KEY_RIGHT: "→" };
 const VIA_DEFS = "https://usevia.app/definitions";
 
 let labels = {};          // KEY_A -> "A"
-let config = null;        // { pairs: [...] }
+let config = null;        // { pairs, ignore, names }
 let state = null;         // last /api/state
-let selected = null;      // first key of a pair being created
+// Key picking: {first} while creating a pair, {pair, slot} while changing one key of a pair.
+let pick = null;
 let killed = false;
 const keyEls = {};        // key name -> elements (a layout may repeat a key)
 const eachKey = (fn) => { for (const [name, els] of Object.entries(keyEls)) for (const el of els) fn(name, el); };
 
 const $ = (id) => document.getElementById(id);
 const short = (name) => ARROWS[name] || (name === "KEY_NUMLOCK" ? "Num" : (labels[name] || name.replace("KEY_", "")).replace(/^(L|R)\./, "").replace(/^Num /, ""));
+const color = (i) => COLORS[i % COLORS.length];
+const pairText = (p) => short(p.a) + " ⇄ " + short(p.b);
 
 async function api(method, path, body) {
   const res = await fetch(path, {
@@ -349,12 +416,27 @@ async function api(method, path, body) {
 }
 
 let toastTimer;
-function toast(msg, kind = "error") {
+function toast(msg, kind = "error", action) {
   const t = $("toast");
-  t.textContent = msg;
+  t.textContent = "";
+  const span = document.createElement("span");
+  span.textContent = msg;
+  t.append(span);
+  if (action) {
+    const b = document.createElement("button");
+    b.textContent = action.label;
+    b.addEventListener("click", () => { t.className = "toast"; action.run(); });
+    t.append(b);
+  }
   t.className = "toast show " + (kind === "info" ? "info" : "");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.className = "toast"), 3200);
+  toastTimer = setTimeout(() => (t.className = "toast"), action ? 7000 : 3500);
+}
+
+function keyClass(text, w) {
+  if (text.length <= 2) return "";
+  // ~6.5px per character at 11px; drop to 9.5px when that would not fit.
+  return text.length * 6.5 > w * 44 - 14 ? " tiny" : " small";
 }
 
 function renderLayout(keys) {
@@ -383,10 +465,11 @@ function renderLayout(keys) {
       continue;
     }
     const text = short(k.name);
-    el.className = "key" + (text.length > 2 && !ARROWS[k.name] ? " small" : "");
+    el.className = "key" + (ARROWS[k.name] ? "" : keyClass(text, k.w));
     el.title = labels[k.name] || k.name;
     el.dataset.key = k.name;
     const span = document.createElement("span");
+    span.className = "label";
     span.textContent = text;
     el.append(span);
     el.addEventListener("click", () => onKey(k.name));
@@ -397,7 +480,7 @@ function renderLayout(keys) {
   applyLive({ held: lastLive.held, output: lastLive.output });
 }
 
-// --- layouts: standard board or a QMK/VIA keyboard's own layout ---
+// --- layouts: ANSI, ISO or a QMK/VIA keyboard's own layout ---
 
 let layoutId = null;                                          // shown layout
 let layoutWanted = localStorage.getItem("snaptap.layout") || "standard";
@@ -406,14 +489,14 @@ let viaIndex = null;                                          // Promise<support
 let lastTabsJson = "";
 
 const viaDevices = () => (state?.devices || []).filter((d) => d.via);
+const deviceName = (d) => config?.names?.[d.id] || d.name || "Unnamed device";
 
 function renderTabs() {
   const devs = viaDevices();
-  const json = JSON.stringify([layoutId, devs.map((d) => [d.id, d.name])]);
+  const json = JSON.stringify([layoutId, devs.map((d) => [d.id, deviceName(d)])]);
   if (json === lastTabsJson) return;
   lastTabsJson = json;
   const tabs = $("tabs");
-  tabs.hidden = !devs.length;
   tabs.textContent = "";
   const add = (id, text, badge) => {
     const b = document.createElement("button");
@@ -432,13 +515,14 @@ function renderTabs() {
     });
     tabs.append(b);
   };
-  add("standard", "Standard");
-  for (const d of devs) add(d.id, d.name || d.id, "VIA");
+  for (const [id, [name]] of Object.entries(BUILTIN)) add(id, name);
+  for (const d of devs) add(d.id, deviceName(d), "VIA");
 }
 
-// Show the wanted VIA layout while that keyboard is connected, else the standard one.
+// Show the wanted VIA layout while that keyboard is connected, else ANSI.
 function syncLayout() {
-  const target = viaDevices().some((d) => d.id === layoutWanted) ? layoutWanted : "standard";
+  const ok = BUILTIN[layoutWanted] || viaDevices().some((d) => d.id === layoutWanted);
+  const target = ok ? layoutWanted : "standard";
   if (target !== layoutId) showLayout(target);
   renderTabs();
 }
@@ -478,7 +562,7 @@ function viaKeys(v, choices) {
 
 function renderViaBar(id, v, err) {
   const bar = $("via-bar");
-  bar.hidden = id === "standard";
+  bar.hidden = !!BUILTIN[id];
   if (bar.hidden) return;
   bar.textContent = "";
   const note = document.createElement("div");
@@ -488,7 +572,7 @@ function renderViaBar(id, v, err) {
   if (err || !v) {
     const msg = document.createElement("div");
     msg.className = err ? "via-error" : "";
-    msg.textContent = err ? err + " Showing the standard layout." : "Loading layout…";
+    msg.textContent = err ? err + " Showing the ANSI layout." : "Loading layout…";
     bar.append(msg);
     return;
   }
@@ -521,7 +605,7 @@ async function showLayout(id) {
   layoutId = id;
   renderTabs();
   renderViaBar(id);
-  if (id === "standard") { renderLayout(STANDARD); return; }
+  if (BUILTIN[id]) { renderLayout(BUILTIN[id][1]); return; }
   try {
     const v = await (viaCache[id] ??= loadVia(id));
     if (layoutId !== id) return;
@@ -531,24 +615,44 @@ async function showLayout(id) {
     delete viaCache[id];
     if (layoutId !== id) return;
     renderViaBar(id, null, e.message);
-    renderLayout(STANDARD);
+    renderLayout(ANSI);
   }
 }
+
+// --- pairs and key picking ---
 
 function pairOf(name) {
   if (!config) return -1;
   return config.pairs.findIndex((p) => p.a === name || p.b === name);
 }
 
+const pickColor = () => color(pick.pair ?? config.pairs.length);
+const pickedKey = () => pick && (pick.first || config.pairs[pick.pair]?.[pick.slot]);
+
+// Keys that can't be chosen right now: anything in another pair, or the
+// other key of the pair being changed.
+function unavailable(name) {
+  if (!pick) return false;
+  const i = pairOf(name);
+  if (pick.first) return i >= 0;
+  return i >= 0 && name !== config.pairs[pick.pair][pick.slot];
+}
+
 function renderKeys() {
+  if (!config) return;
+  const picked = pickedKey();
   eachKey((name, el) => {
     const i = pairOf(name);
-    el.classList.toggle("paired", i >= 0);
-    el.classList.toggle("selected", selected === name);
+    const isPicked = name === picked;
+    el.classList.toggle("paired", i >= 0 && !isPicked);
+    el.classList.toggle("picked", isPicked);
+    el.classList.toggle("unavailable", unavailable(name));
     el.querySelector(".partner")?.remove();
-    if (i >= 0) {
+    if (isPicked) {
+      el.style.setProperty("--c", pickColor());
+    } else if (i >= 0) {
       const p = config.pairs[i];
-      el.style.setProperty("--c", COLORS[i % COLORS.length]);
+      el.style.setProperty("--c", color(i));
       const partner = document.createElement("span");
       partner.className = "partner";
       partner.textContent = short(p.a === name ? p.b : p.a);
@@ -557,9 +661,53 @@ function renderKeys() {
       el.style.removeProperty("--c");
     }
   });
-  $("hint").textContent = selected
-    ? "Now click the opposing key for " + short(selected) + ". Esc to cancel."
-    : "Click two keys to pair them. Press keys to see them live.";
+  const banner = $("banner");
+  banner.hidden = !pick;
+  if (pick) {
+    banner.style.setProperty("--c", pickColor());
+    const text = $("banner-text");
+    text.textContent = "";
+    const b = document.createElement("b");
+    const muted = document.createElement("span");
+    muted.className = "muted";
+    if (pick.first) {
+      b.textContent = "Pairing " + short(pick.first) + ": ";
+      text.append(b, "click the opposing key.");
+    } else {
+      b.textContent = "Changing " + short(picked) + " in " + pairText(config.pairs[pick.pair]) + ": ";
+      text.append(b, "click the new key.");
+    }
+    muted.textContent = " Dimmed keys are already in a pair. Esc cancels.";
+    text.append(muted);
+  }
+  $("pairs").querySelectorAll("button.cap").forEach((c) => {
+    c.classList.toggle("picked", !!pick && pick.pair === Number(c.dataset.index) && pick.slot === c.dataset.slot);
+  });
+}
+
+function setPick(next) {
+  pick = next;
+  renderKeys();
+}
+
+function removePair(i) {
+  const removed = config.pairs[i];
+  const next = structuredClone(config);
+  next.pairs.splice(i, 1);
+  if (pick) pick = null;
+  save(next);
+  toast("Removed " + pairText(removed) + (removed.label ? " (" + removed.label + ")" : ""), "info", {
+    label: "Undo",
+    run: () => {
+      if (pairOf(removed.a) >= 0 || pairOf(removed.b) >= 0) {
+        toast("Can't undo: " + pairText(removed) + " overlaps a newer pair.");
+        return;
+      }
+      const back = structuredClone(config);
+      back.pairs.splice(Math.min(i, back.pairs.length), 0, removed);
+      save(back);
+    },
+  });
 }
 
 function renderPairs() {
@@ -574,14 +722,25 @@ function renderPairs() {
   }
   config.pairs.forEach((p, i) => {
     const li = document.createElement("li");
-    li.style.setProperty("--c", COLORS[i % COLORS.length]);
+    li.style.setProperty("--c", color(i));
     li.dataset.index = i;
     const sw = document.createElement("span"); sw.className = "swatch";
-    const a = document.createElement("span"); a.className = "cap"; a.textContent = short(p.a);
+    const cap = (slot) => {
+      const b = document.createElement("button");
+      b.className = "cap";
+      b.textContent = short(p[slot]);
+      b.title = "Change this key";
+      b.dataset.index = i;
+      b.dataset.slot = slot;
+      b.addEventListener("click", () => {
+        const same = pick && pick.pair === i && pick.slot === slot;
+        setPick(same ? null : { pair: i, slot });
+      });
+      return b;
+    };
     const arrow = document.createElement("span"); arrow.className = "arrow"; arrow.textContent = "⇄";
-    const b = document.createElement("span"); b.className = "cap"; b.textContent = short(p.b);
     const label = document.createElement("input");
-    label.className = "label"; label.placeholder = "Add label"; label.maxLength = 80;
+    label.className = "label-input"; label.placeholder = "Add label"; label.maxLength = 80;
     label.value = p.label || "";
     label.addEventListener("keydown", (e) => { if (e.key === "Enter") label.blur(); });
     label.addEventListener("change", () => {
@@ -590,19 +749,56 @@ function renderPairs() {
       save(next);
     });
     const del = document.createElement("button");
-    del.className = "icon-btn"; del.title = "Remove pair"; del.innerHTML = ICON_X;
-    del.addEventListener("click", () => {
-      const next = structuredClone(config);
-      next.pairs.splice(i, 1);
-      save(next);
-    });
-    li.append(sw, a, arrow, b, label, del);
+    del.className = "icon-btn del"; del.title = "Remove pair"; del.innerHTML = ICON_X;
+    del.addEventListener("click", () => removePair(i));
+    li.append(sw, cap("a"), arrow, cap("b"), label, del);
     list.append(li);
   });
 }
 
+function onKey(name) {
+  if (!config) return;
+  const i = pairOf(name);
+  if (!pick) {
+    if (i >= 0) {
+      flash(i);
+      toast(short(name) + " is in " + pairText(config.pairs[i]) + ". Change or remove it in the Pairs list.", "info");
+      return;
+    }
+    setPick({ first: name });
+    return;
+  }
+  const current = pickedKey();
+  if (name === current) { setPick(null); return; }
+  if (unavailable(name)) {
+    toast(short(name) + " is already in " + pairText(config.pairs[i]) + ".");
+    flash(i);
+    return;
+  }
+  const next = structuredClone(config);
+  if (pick.first) next.pairs.push({ a: pick.first, b: name });
+  else next.pairs[pick.pair][pick.slot] = name;
+  pick = null;
+  save(next);
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && pick) setPick(null);
+});
+$("banner-cancel").addEventListener("click", () => setPick(null));
+
+function flash(i) {
+  const p = config.pairs[i];
+  const els = [...(keyEls[p.a] || []), ...(keyEls[p.b] || []), $("pairs").querySelector('li[data-index="' + i + '"]')];
+  els.forEach((el) => el?.classList.add("flash"));
+  setTimeout(() => els.forEach((el) => el?.classList.remove("flash")), 900);
+}
+
+// --- devices ---
+
 const lastKey = {};       // device id -> label of its last pressed key
 let lastDevicesJson = "";
+let renaming = null;      // device id whose name is being edited
 
 function setGrab(id, grab) {
   const next = structuredClone(config);
@@ -612,8 +808,18 @@ function setGrab(id, grab) {
   save(next);
 }
 
+function rename(id, name) {
+  renaming = null;
+  const next = structuredClone(config);
+  next.names = { ...(next.names || {}) };
+  if (name.trim()) next.names[id] = name.trim(); else delete next.names[id];
+  lastDevicesJson = "";
+  save(next);
+}
+
 function renderDevices() {
-  const json = JSON.stringify([state.enabled, state.devices]);
+  if (renaming) return;
+  const json = JSON.stringify([state.enabled, state.devices, config?.names]);
   if (json === lastDevicesJson) return;
   lastDevicesJson = json;
   const list = $("devices");
@@ -621,7 +827,7 @@ function renderDevices() {
   if (!state.devices.length) {
     const li = document.createElement("li");
     li.className = "empty";
-    li.textContent = state.enabled ? "No keyboards grabbed. Plug one in or check the service log." : "Snap tap is off. Keyboards are released.";
+    li.textContent = state.enabled ? "No keyboards found. Plug one in or check the service log." : "Snap tap is off. All keyboards work normally.";
     list.append(li);
     return;
   }
@@ -630,38 +836,72 @@ function renderDevices() {
     li.dataset.id = d.id;
     li.classList.toggle("off", !d.grabbed);
     const icon = document.createElement("div"); icon.className = "dev-icon"; icon.innerHTML = ICON_KBD;
+    icon.title = (d.name ? d.name + "\n" : "") + "USB " + d.id + "\n" + d.nodes.join("\n");
     const text = document.createElement("div"); text.className = "dev-text";
-    const name = document.createElement("div"); name.className = "dev-name"; name.textContent = d.name || "Unnamed device";
-    const path = document.createElement("div"); path.className = "dev-path mono";
-    path.textContent = d.id + " · " + d.nodes.map((n) => n.replace("/dev/input/", "")).join(", ");
-    path.title = d.nodes.join("\n");
-    text.append(name, path);
+    const row = document.createElement("div"); row.className = "dev-name-row";
+    const name = document.createElement("span"); name.className = "dev-name"; name.textContent = deviceName(d);
+    const pen = document.createElement("button");
+    pen.className = "icon-btn"; pen.title = "Rename"; pen.innerHTML = ICON_PEN;
+    pen.addEventListener("click", () => {
+      renaming = d.id;
+      const input = document.createElement("input");
+      input.className = "dev-name-input"; input.maxLength = 40;
+      input.value = config.names?.[d.id] || "";
+      input.placeholder = d.name || "Name";
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        if (ok) rename(d.id, input.value);
+        else { renaming = null; lastDevicesJson = ""; renderDevices(); }
+      };
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") finish(true);
+        if (e.key === "Escape") { e.stopPropagation(); finish(false); }
+      });
+      input.addEventListener("blur", () => finish(true));
+      row.replaceChildren(input);
+      input.focus();
+    });
+    row.append(name, pen);
+    const sub = document.createElement("div"); sub.className = "dev-sub";
+    sub.textContent = d.grabbed ? "Snap tap applies" : "Works normally, without snap tap";
+    text.append(row, sub);
     const key = document.createElement("span"); key.className = "cap last-key"; key.title = "Last key from this device";
     key.textContent = lastKey[d.id] || "";
+    const apply = document.createElement("label"); apply.className = "apply";
     const sw = document.createElement("button");
     sw.className = "switch" + (d.grabbed ? " on" : "");
-    sw.title = d.grabbed ? "Grabbed: snap tap applies. Click to release." : "Released: not touched by snap tap. Click to grab.";
+    sw.setAttribute("role", "switch");
+    sw.setAttribute("aria-checked", d.grabbed);
+    sw.title = d.grabbed ? "Turn off: the device keeps working, without snap tap" : "Turn on: apply snap tap to this device";
     sw.addEventListener("click", () => setGrab(d.id, !d.grabbed));
-    li.append(icon, text, key, sw);
+    apply.append("Snap tap", sw);
+    li.append(icon, text, key, apply);
     list.append(li);
   }
 }
 
+// --- status, state, live ---
+
 function renderStatus(error) {
-  const st = $("status"), text = $("status-text"), btn = $("toggle");
-  st.className = "status";
+  const text = $("status-text"), sw = $("toggle");
+  $("status").classList.toggle("err", !!error || !state);
   if (error || !state) {
-    st.classList.add("err");
     text.textContent = "disconnected";
-    btn.disabled = true;
+    sw.disabled = true;
+    sw.hidden = true;
     return;
   }
-  st.classList.toggle("on", state.enabled);
+  sw.hidden = false;
+  sw.disabled = false;
+  sw.classList.toggle("on", state.enabled);
+  sw.setAttribute("aria-checked", state.enabled);
+  sw.title = state.enabled
+    ? "Turn off: release all keyboards (the service and this page keep running)"
+    : "Turn on: grab keyboards and apply snap tap";
   const n = state.devices.filter((d) => d.grabbed).length;
-  text.textContent = state.enabled ? "active · " + n + " device" + (n === 1 ? "" : "s") : "off";
-  btn.disabled = false;
-  btn.className = "btn " + (state.enabled ? "" : "primary");
-  btn.textContent = state.enabled ? "Turn off" : "Turn on";
+  text.textContent = state.enabled ? "on · " + n + " device" + (n === 1 ? "" : "s") : "off";
 }
 
 let lastConfigJson = "";
@@ -669,10 +909,11 @@ function applyState(s) {
   state = s;
   const json = JSON.stringify(s.config);
   // Don't re-render pairs under the user's cursor while they edit a label.
-  const editing = document.activeElement?.classList.contains("label");
+  const editing = document.activeElement?.classList.contains("label-input");
   if (json !== lastConfigJson && !editing) {
     lastConfigJson = json;
     config = structuredClone(s.config);
+    if (pick?.pair !== undefined && !config.pairs[pick.pair]) pick = null;
     renderPairs();
     renderKeys();
   }
@@ -694,48 +935,30 @@ async function save(next) {
   }
 }
 
-function flash(i) {
-  const p = config.pairs[i];
-  const els = [...(keyEls[p.a] || []), ...(keyEls[p.b] || []), $("pairs").querySelector('[data-index="' + i + '"]')];
-  els.forEach((el) => el?.classList.add("flash"));
-  setTimeout(() => els.forEach((el) => el?.classList.remove("flash")), 900);
-}
-
-function onKey(name) {
-  if (!config) return;
-  const i = pairOf(name);
-  if (!selected) {
-    if (i >= 0) { flash(i); return; }
-    selected = name;
-    renderKeys();
-    return;
-  }
-  if (selected === name) { selected = null; renderKeys(); return; }
-  if (i >= 0) { toast(short(name) + " is already in a pair. Remove that pair first."); flash(i); return; }
-  const next = structuredClone(config);
-  next.pairs.push({ a: selected, b: name });
-  selected = null;
-  save(next);
-}
-
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && selected) { selected = null; renderKeys(); }
-});
-
 $("toggle").addEventListener("click", async () => {
-  const btn = $("toggle");
-  btn.disabled = true;
+  const sw = $("toggle");
+  sw.disabled = true;
   try {
     applyState(await api("POST", state.enabled ? "/api/disable" : "/api/enable"));
     // The daemon applies the change within ~100 ms; refresh to show grabbed devices.
     setTimeout(refresh, 400);
   } catch (e) {
     toast(e.message);
-    btn.disabled = false;
+    sw.disabled = false;
   }
 });
 
-$("kill").addEventListener("click", () => $("confirm").showModal());
+$("menu-btn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("menu").hidden = !$("menu").hidden;
+});
+document.addEventListener("click", (e) => {
+  if (!$("menu").contains(e.target)) $("menu").hidden = true;
+});
+$("kill").addEventListener("click", () => {
+  $("menu").hidden = true;
+  $("confirm").showModal();
+});
 $("confirm-cancel").addEventListener("click", () => $("confirm").close());
 $("confirm-kill").addEventListener("click", async () => {
   $("confirm").close();
@@ -753,7 +976,8 @@ const flashTimers = {};
 function flashDevice(id) {
   const li = $("devices").querySelector('[data-id="' + CSS.escape(id) + '"]');
   if (!li) return;
-  li.querySelector(".last-key").textContent = lastKey[id];
+  const key = li.querySelector(".last-key");
+  if (key) key.textContent = lastKey[id];
   li.classList.add("active");
   clearTimeout(flashTimers[id]);
   flashTimers[id] = setTimeout(() => li.classList.remove("active"), 600);
@@ -797,8 +1021,8 @@ async function init() {
   } catch (e) {
     toast("Cannot reach snaptap: " + e.message);
   }
-  renderLayout(STANDARD);
-  layoutId = "standard";
+  layoutId = BUILTIN[layoutWanted] ? layoutWanted : "standard";
+  renderLayout(BUILTIN[layoutId][1]);
   await refresh();
   startLive();
   setInterval(refresh, 1000);

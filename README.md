@@ -100,9 +100,10 @@ journalctl -u snaptap -f  # logs
 
 The daemon serves it on <http://127.0.0.1:7878> (localhost only):
 
-- click two keys on the keyboard to pair them, label or remove pairs in the list;
-- **Turn off / Turn on** releases or re-grabs the keyboards without stopping the daemon;
-- **Kill** stops the daemon and the UI; it stays stopped until `sudo systemctl start snaptap` or reboot.
+- click two keys on the keyboard to pair them; in the list, click a key to change it, label or remove a pair (with undo);
+- ANSI and ISO layouts; QMK/VIA keyboards can show their own (see below);
+- the switch next to the status releases or re-grabs the keyboards without stopping the daemon;
+- **⋯ → Stop snaptap service** ends the daemon and the UI; it stays stopped until `sudo systemctl start snaptap` or reboot.
 
 Pairs are stored in `/etc/snaptap/config.json` (override with `SNAPTAP_CONFIG`).
 After editing it by hand: `sudo systemctl reload snaptap`.
@@ -111,7 +112,8 @@ Keyboards plugged in later are grabbed automatically; a disconnected keyboard is
 
 The **Devices** list groups event nodes per physical device and shows which one each key press comes from.
 Some mice (wireless receivers especially) also expose keyboard interfaces and can't be told apart from a keyboard
-automatically; switch them off there (stored as `"ignore": ["vendor:product"]` in the config).
+automatically; switch snap tap off for them there (stored as `"ignore": ["vendor:product"]` in the config; the device
+keeps working, just without snap tap). Devices can be renamed (`"names": {"vendor:product": "name"}`).
 
 ### QMK / VIA keyboards (experimental)
 
