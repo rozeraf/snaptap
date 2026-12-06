@@ -41,6 +41,15 @@ pub fn to_code(scan: u16, extended: bool) -> Option<u16> {
     }
 }
 
+/// A Raw Input key. NumLock and Pause share make code 0x45 there (Pause as an
+/// E1 sequence), unlike in the hook, so both are left out rather than guessed.
+pub fn from_raw(make: u16, e0: bool, e1: bool) -> Option<u16> {
+    if e1 || make == 0x45 {
+        return None;
+    }
+    to_code(make, e0)
+}
+
 /// Scan code and extended flag to inject for a Linux key code.
 pub fn to_scan(code: u16) -> Option<(u16, bool)> {
     if let Some(e) = EXTENDED.iter().find(|e| e.1 == code) {
@@ -106,6 +115,10 @@ impl Filter {
         d
     }
 
+    pub fn held(&self, code: u16) -> bool {
+        self.held[usize::from(code).min(KEYS - 1)]
+    }
+
     /// Physically held keys and keys applications see as down.
     pub fn snapshot(&self) -> (Vec<u16>, Vec<u16>) {
         let codes = |v: &[bool; KEYS]| (0..KEYS as u16).filter(|&c| v[usize::from(c)]).collect();
@@ -139,6 +152,15 @@ mod tests {
     }
 
     #[test]
+    fn raw_input_keys() {
+        assert_eq!(from_raw(0x1E, false, false), Some(A));
+        assert_eq!(from_raw(0x4B, true, false), Some(105));
+        assert_eq!(from_raw(0x45, false, false), None, "NumLock or Pause");
+        assert_eq!(from_raw(0x1D, false, true), None, "Pause prefix");
+        assert_eq!(from_raw(0x2A, true, false), None, "fake shift");
+    }
+
+    #[test]
     fn opposing_key_releases_the_older_one_first() {
         let mut f = Filter::new(&[(A, D)]);
         assert_eq!(f.key(A, true), pass());
@@ -151,6 +173,7 @@ mod tests {
             }
         );
         assert_eq!(f.snapshot(), (vec![A, D], vec![D]));
+        assert!(f.held(A) && f.held(D) && !f.held(X));
         // D up must come before A down, so D is swallowed and both are injected.
         assert_eq!(
             f.key(D, false),

@@ -81,6 +81,50 @@ impl Input {
     }
 }
 
+/// RAWINPUTDEVICE
+#[repr(C)]
+pub struct RawInputDevice {
+    pub usage_page: u16,
+    pub usage: u16,
+    pub flags: u32,
+    pub target: Handle,
+}
+
+/// RAWINPUTDEVICELIST
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RawInputDeviceList {
+    pub device: Handle,
+    pub kind: u32,
+}
+
+/// RAWINPUTHEADER
+#[repr(C)]
+pub struct RawInputHeader {
+    pub kind: u32,
+    pub size: u32,
+    pub device: Handle,
+    pub wparam: usize,
+}
+
+/// RAWKEYBOARD
+#[repr(C)]
+pub struct RawKeyboard {
+    pub make_code: u16,
+    pub flags: u16,
+    pub reserved: u16,
+    pub vkey: u16,
+    pub message: u32,
+    pub extra: u32,
+}
+
+/// RAWINPUT for a keyboard.
+#[repr(C)]
+pub struct RawInputKbd {
+    pub header: RawInputHeader,
+    pub kbd: RawKeyboard,
+}
+
 pub const WH_KEYBOARD_LL: i32 = 13;
 pub const HC_ACTION: i32 = 0;
 pub const LLKHF_EXTENDED: u32 = 0x01;
@@ -95,6 +139,19 @@ pub const WM_WTSSESSION_CHANGE: u32 = 0x2B1;
 pub const WM_APP: u32 = 0x8000;
 pub const HWND_MESSAGE: Handle = -3;
 pub const NOTIFY_FOR_THIS_SESSION: u32 = 0;
+pub const WM_INPUT_DEVICE_CHANGE: u32 = 0xFE;
+pub const WM_INPUT: u32 = 0xFF;
+pub const RID_INPUT: u32 = 0x1000_0003;
+pub const RIDI_DEVICENAME: u32 = 0x2000_0007;
+pub const RIDEV_INPUTSINK: u32 = 0x100;
+pub const RIDEV_DEVNOTIFY: u32 = 0x2000;
+pub const RIM_TYPEKEYBOARD: u32 = 1;
+pub const RI_KEY_BREAK: u16 = 1;
+pub const RI_KEY_E0: u16 = 2;
+pub const RI_KEY_E1: u16 = 4;
+pub const FILE_SHARE_READ_WRITE: u32 = 3;
+pub const OPEN_EXISTING: u32 = 3;
+pub const INVALID_HANDLE: Handle = -1;
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -123,12 +180,37 @@ unsafe extern "system" {
     ) -> Handle;
     pub fn DefWindowProcW(hwnd: Handle, msg: u32, wparam: usize, lparam: isize) -> isize;
     pub fn SendInput(n: u32, inputs: *const Input, size: i32) -> u32;
+    pub fn RegisterRawInputDevices(devices: *const RawInputDevice, n: u32, size: u32) -> i32;
+    pub fn GetRawInputData(
+        raw: isize,
+        cmd: u32,
+        data: *mut c_void,
+        size: *mut u32,
+        header: u32,
+    ) -> u32;
+    pub fn GetRawInputDeviceList(list: *mut RawInputDeviceList, n: *mut u32, size: u32) -> u32;
+    pub fn GetRawInputDeviceInfoW(dev: Handle, cmd: u32, data: *mut c_void, size: *mut u32) -> u32;
 }
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> Handle;
     pub fn GetCurrentThreadId() -> u32;
+    pub fn CreateFileW(
+        name: *const u16,
+        access: u32,
+        share: u32,
+        security: *const c_void,
+        disposition: u32,
+        flags: u32,
+        template: Handle,
+    ) -> Handle;
+    pub fn CloseHandle(h: Handle) -> i32;
+}
+
+#[link(name = "hid")]
+unsafe extern "system" {
+    pub fn HidD_GetProductString(h: Handle, buf: *mut c_void, len: u32) -> u8;
 }
 
 #[link(name = "wtsapi32")]
@@ -138,4 +220,9 @@ unsafe extern "system" {
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
+}
+
+pub fn from_wide(s: &[u16]) -> String {
+    let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
+    String::from_utf16_lossy(&s[..end])
 }

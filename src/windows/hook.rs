@@ -9,9 +9,11 @@
 use std::cell::RefCell;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use std::{io, mem, ptr};
 
 use super::ffi::*;
+use super::raw;
 use super::scancode::{self, Decision, Filter};
 use crate::config::{self, Config};
 use crate::keys;
@@ -20,11 +22,19 @@ use crate::web::{self, Shared};
 /// Marks our own SendInput events (dwExtraInfo) so the hook lets them through.
 const MAGIC: usize = 0x534E_4150;
 const WM_PUBLISH: u32 = WM_APP + 1;
+/// A broken mapping must not turn every key press into a hook reinstall.
+const REHOOK_EVERY: Duration = Duration::from_secs(5);
 
 struct State {
     shared: Arc<Shared>,
     thread: u32,
+    instance: Handle,
+    hook: Handle,
+    last_rehook: Option<Instant>,
     filter: Filter,
+    /// Keys held according to Raw Input, to tell presses from repeats.
+    raw_held: [bool; 256],
+    devices_dirty: bool,
     enabled: bool,
     applied_rev: Option<u64>,
     publish_pending: bool,
@@ -113,6 +123,11 @@ fn on_key(code: u16, down: bool) -> Option<Decision> {
     })
 }
 
+fn install_hook(instance: Handle) -> Handle {
+    // SAFETY: the hook procedure stays valid for the life of the process.
+    unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, hook_proc, instance, 0) }
+}
+
 impl State {
     fn publish(&mut self) {
         self.publish_pending = false;
@@ -120,6 +135,52 @@ impl State {
         if snapshot != self.last_live {
             self.shared.set_live(&snapshot.0, &snapshot.1, None);
             self.last_live = snapshot;
+        }
+    }
+
+    /// A key that reached Raw Input from a real keyboard, after the hook let it through.
+    fn on_raw(&mut self, dev: Handle, make: u16, flags: u16) {
+        let Some(code) = scancode::from_raw(make, flags & RI_KEY_E0 != 0, flags & RI_KEY_E1 != 0)
+        else {
+            return;
+        };
+        let down = flags & RI_KEY_BREAK == 0;
+        let i = usize::from(code).min(self.raw_held.len() - 1);
+        let pressed = down && !self.raw_held[i];
+        self.raw_held[i] = down;
+        // The hook saw this event first; if it didn't, Windows has dropped the hook
+        // (it does so silently when the hook exceeds LowLevelHooksTimeout).
+        if self.enabled && self.filter.held(code) != down {
+            self.rehook();
+        }
+        if pressed {
+            let snapshot = self.filter.snapshot();
+            let path = raw::device_name(dev);
+            self.shared
+                .set_live(&snapshot.0, &snapshot.1, Some((&path, code)));
+            self.last_live = snapshot;
+        }
+    }
+
+    fn rehook(&mut self) {
+        if self.last_rehook.is_some_and(|t| t.elapsed() < REHOOK_EVERY) {
+            return;
+        }
+        self.last_rehook = Some(Instant::now());
+        // SAFETY: self.hook is ours (or 0, which simply fails).
+        unsafe { UnhookWindowsHookEx(self.hook) };
+        self.hook = install_hook(self.instance);
+        self.filter.reset();
+        if self.hook == 0 {
+            eprintln!(
+                "Keyboard hook lost and cannot be reinstalled: {}",
+                io::Error::last_os_error()
+            );
+        } else {
+            eprintln!(
+                "Keyboard hook missed a key (dropped by Windows?); reinstalled. \
+                 Check LowLevelHooksTimeout in HKCU\\Control Panel\\Desktop."
+            );
         }
     }
 
@@ -144,6 +205,10 @@ impl State {
             self.filter = Filter::new(&pairs(&cfg));
             println!("Config applied: {} pair(s)", cfg.pairs.len());
         }
+        if self.devices_dirty {
+            self.devices_dirty = false;
+            self.shared.lock().devices = raw::keyboards();
+        }
         if enabled != self.enabled {
             self.enabled = enabled;
             self.filter.reset();
@@ -155,20 +220,31 @@ impl State {
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam: isize) -> isize {
-    if msg == WM_WTSSESSION_CHANGE {
-        // Lock screen, user switch, etc.: key releases may have gone to another desktop.
-        STATE.with_borrow_mut(|s| {
-            if let Some(s) = s.as_mut() {
+    STATE.with_borrow_mut(|s| {
+        let Some(s) = s.as_mut() else { return };
+        match msg {
+            // Lock screen, user switch, etc.: key releases may have gone to another desktop.
+            WM_WTSSESSION_CHANGE => {
                 s.filter.reset();
+                s.raw_held = [false; 256];
             }
-        });
-    }
+            WM_INPUT_DEVICE_CHANGE => s.devices_dirty = true,
+            WM_INPUT => {
+                if let Some((dev, make, flags)) = raw::read(lparam)
+                    && dev != 0
+                {
+                    s.on_raw(dev, make, flags);
+                }
+            }
+            _ => {}
+        }
+    });
     // SAFETY: default handling.
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-/// A hidden window, only to receive session change notifications.
-fn session_window(instance: Handle) -> io::Result<()> {
+/// A hidden window for session change notifications and Raw Input.
+fn message_window(instance: Handle) -> io::Result<Handle> {
     let class = wide("snaptap");
     let wc = WndClass {
         style: 0,
@@ -199,11 +275,11 @@ fn session_window(instance: Handle) -> io::Result<()> {
             instance,
             ptr::null(),
         );
-        if hwnd == 0 || WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) == 0 {
+        if hwnd == 0 {
             return Err(io::Error::last_os_error());
         }
+        Ok(hwnd)
     }
-    Ok(())
 }
 
 pub fn run() -> ExitCode {
@@ -218,22 +294,40 @@ pub fn run() -> ExitCode {
 
     // SAFETY: plain Win32 calls on this thread.
     let (instance, thread) = unsafe { (GetModuleHandleW(ptr::null()), GetCurrentThreadId()) };
-    if let Err(e) = session_window(instance) {
-        eprintln!("No session notifications ({e}); held keys may stick after locking the screen.");
-    }
     STATE.set(Some(State {
         shared,
         thread,
+        instance,
+        hook: 0,
+        last_rehook: None,
         filter: Filter::new(&[]),
+        raw_held: [false; 256],
+        devices_dirty: true,
         enabled: false,
         applied_rev: None,
         publish_pending: false,
         last_live: (Vec::new(), Vec::new()),
     }));
+    match message_window(instance) {
+        Ok(hwnd) => {
+            // SAFETY: hwnd is our window.
+            if unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) } == 0 {
+                eprintln!(
+                    "No session notifications ({}); held keys may stick after locking the screen.",
+                    io::Error::last_os_error()
+                );
+            }
+            if let Err(e) = raw::register(hwnd) {
+                eprintln!("No Raw Input ({e}): no device activity, no hook watchdog.");
+            }
+        }
+        Err(e) => {
+            eprintln!("No message window ({e}): held keys may stick after locking the screen.")
+        }
+    }
     STATE.with_borrow_mut(|s| s.as_mut().map(State::sync));
 
-    // SAFETY: the hook procedure stays valid for the life of the process.
-    let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, hook_proc, instance, 0) };
+    let hook = install_hook(instance);
     if hook == 0 {
         eprintln!(
             "Cannot install the keyboard hook: {}",
@@ -241,6 +335,7 @@ pub fn run() -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
+    STATE.with_borrow_mut(|s| s.as_mut().map(|s| s.hook = hook));
     println!("Snap tap active. Ctrl+C to stop.");
 
     // SAFETY: standard message loop; the timer and posted messages belong to this thread.
@@ -265,7 +360,7 @@ pub fn run() -> ExitCode {
                 }
             }
         }
-        UnhookWindowsHookEx(hook);
+        STATE.with_borrow_mut(|s| s.as_mut().map(|s| UnhookWindowsHookEx(s.hook)));
     }
     println!("Shutting down.");
     ExitCode::SUCCESS
