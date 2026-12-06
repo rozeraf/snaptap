@@ -130,12 +130,12 @@
     display: flex; align-items: center; justify-content: center;
     border-radius: 8px; border: 1px solid #2a3040; border-bottom-width: 3px;
     background: var(--key-bg) linear-gradient(#1f2430, #1a1e28);
-    color: #c9cfdd; font-size: 13px; font-weight: 550;
+    color: #c9cfdd; font-size: calc(var(--u) * .295); font-weight: 550;
     transition: background-color .15s, border-color .15s, opacity .15s;
   }
   .key > .label { max-width: calc(100% - 4px); overflow: hidden; text-align: center; line-height: 1.1; overflow-wrap: anywhere; }
-  .key.small { font-size: 11px; }
-  .key.tiny { font-size: 9.5px; }
+  .key.small { font-size: calc(var(--u) * .25); }
+  .key.tiny { font-size: calc(var(--u) * .216); }
   .key:hover { border-color: #3a4256; background-image: linear-gradient(#252b39, #1e2330); }
   .key.blank, .key.blank:hover { cursor: default; opacity: .3; background-image: linear-gradient(#1f2430, #1a1e28); border-color: #2a3040; }
   .key.paired {
@@ -143,7 +143,7 @@
     background: var(--c); font-weight: 650;
   }
   .key .partner {
-    position: absolute; right: 4px; bottom: 1px; font-size: 10px; font-weight: 800; line-height: 1.2;
+    position: absolute; right: 4px; bottom: 1px; font-size: calc(var(--u) * .227); font-weight: 800; line-height: 1.2;
     color: color-mix(in srgb, #0d0f14 75%, var(--c));
   }
   .key.unavailable { opacity: .22; cursor: not-allowed; }
@@ -450,13 +450,25 @@ function keyClass(text, w) {
   return text.length * 6.5 > w * 44 - 14 || (text.length >= 4 && w < 1.25) ? " tiny" : " small";
 }
 
+// Shrink keys to the available width so the board is never clipped.
+let layoutUnits = 22.5;
+function fitKeyboard() {
+  const box = document.querySelector(".kbd-scroll");
+  const u = Math.max(22, Math.min(44, box.clientWidth / layoutUnits));
+  box.style.setProperty("--u", u.toFixed(2) + "px");
+  box.style.setProperty("--gap", Math.max(3, u * .13).toFixed(1) + "px");
+}
+new ResizeObserver(fitKeyboard).observe(document.querySelector(".kbd-scroll"));
+
 function renderLayout(keys) {
   const root = $("kbd");
   root.textContent = "";
   for (const k in keyEls) delete keyEls[k];
   const u = (v) => "calc(var(--u) * " + v + ")";
   const minX = Math.min(...keys.map((k) => k.x)), minY = Math.min(...keys.map((k) => k.y));
-  root.style.width = u(Math.max(...keys.map((k) => k.x + k.w)) - minX);
+  layoutUnits = Math.max(...keys.map((k) => k.x + k.w)) - minX;
+  fitKeyboard();
+  root.style.width = u(layoutUnits);
   root.style.height = u(Math.max(...keys.map((k) => k.y + k.h)) - minY);
   for (const k of keys) {
     const el = document.createElement("button");
