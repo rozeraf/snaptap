@@ -1,0 +1,192 @@
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::{env, fs, io};
+
+use serde::{Deserialize, Serialize};
+
+use crate::keys;
+
+const DEFAULT_PATH: &str = "/etc/snaptap/config.json";
+const MAX_PAIRS: usize = 32;
+const MAX_LABEL: usize = 80;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Pair {
+    pub a: String,
+    pub b: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Config {
+    pub pairs: Vec<Pair>,
+}
+
+pub fn path() -> PathBuf {
+    env::var_os("SNAPTAP_CONFIG").map_or_else(|| PathBuf::from(DEFAULT_PATH), PathBuf::from)
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let pair = |a: &str, b: &str, label: &str| Pair {
+            a: a.into(),
+            b: b.into(),
+            label: Some(label.into()),
+        };
+        Self {
+            pairs: vec![
+                pair("KEY_A", "KEY_D", "Strafe"),
+                pair("KEY_W", "KEY_S", "Move"),
+                pair("KEY_LEFT", "KEY_RIGHT", "Arrows H"),
+                pair("KEY_UP", "KEY_DOWN", "Arrows V"),
+            ],
+        }
+    }
+}
+
+impl Config {
+    /// Checks the pairs and normalizes labels (trimmed, empty dropped).
+    pub fn validated(mut self) -> Result<Self, String> {
+        if self.pairs.len() > MAX_PAIRS {
+            return Err(format!("at most {MAX_PAIRS} pairs are allowed"));
+        }
+        let mut used = HashSet::new();
+        for (i, p) in self.pairs.iter_mut().enumerate() {
+            let n = i + 1;
+            for key in [&p.a, &p.b] {
+                if keys::code(key).is_none() {
+                    return Err(format!("pair {n}: unknown key {key}"));
+                }
+            }
+            if p.a == p.b {
+                return Err(format!("pair {n} uses the same key twice"));
+            }
+            if !used.insert(p.a.clone()) || !used.insert(p.b.clone()) {
+                return Err(format!("pair {n} reuses a key from another pair"));
+            }
+            p.label = p
+                .label
+                .take()
+                .map(|l| l.trim().to_owned())
+                .filter(|l| !l.is_empty());
+            if p.label
+                .as_ref()
+                .is_some_and(|l| l.chars().count() > MAX_LABEL)
+            {
+                return Err(format!(
+                    "pair {n}: label is longer than {MAX_LABEL} characters"
+                ));
+            }
+        }
+        Ok(self)
+    }
+
+    /// Missing or broken config falls back to defaults so the daemon always starts.
+    pub fn load(path: &Path) -> Self {
+        let text = match fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Self::default(),
+            Err(e) => {
+                eprintln!("Cannot read {}: {e} - using defaults", path.display());
+                return Self::default();
+            }
+        };
+        match serde_json::from_str::<Self>(&text)
+            .map_err(|e| e.to_string())
+            .and_then(Self::validated)
+        {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("Invalid config {}: {e} - using defaults", path.display());
+                Self::default()
+            }
+        }
+    }
+
+    /// Writes atomically so a crash never leaves a half-written config.
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let json = serde_json::to_string_pretty(self).map_err(io::Error::other)? + "\n";
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, json)?;
+        fs::rename(&tmp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(pairs: &[(&str, &str)]) -> Config {
+        Config {
+            pairs: pairs
+                .iter()
+                .map(|&(a, b)| Pair {
+                    a: a.into(),
+                    b: b.into(),
+                    label: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn default_is_valid() {
+        assert!(Config::default().validated().is_ok());
+    }
+
+    #[test]
+    fn empty_is_valid() {
+        assert!(cfg(&[]).validated().is_ok());
+    }
+
+    #[test]
+    fn rejects_bad_pairs() {
+        assert!(cfg(&[("KEY_A", "KEY_NOPE")]).validated().is_err());
+        assert!(cfg(&[("KEY_A", "KEY_A")]).validated().is_err());
+        assert!(
+            cfg(&[("KEY_A", "KEY_D"), ("KEY_D", "KEY_W")])
+                .validated()
+                .is_err()
+        );
+        let many: Vec<_> = keys::KEYS
+            .chunks(2)
+            .take(MAX_PAIRS + 1)
+            .map(|c| (c[0].0, c[1].0))
+            .collect();
+        assert!(cfg(&many).validated().is_err());
+    }
+
+    #[test]
+    fn normalizes_labels() {
+        let mut c = cfg(&[("KEY_A", "KEY_D"), ("KEY_W", "KEY_S")]);
+        c.pairs[0].label = Some("  Strafe ".into());
+        c.pairs[1].label = Some("   ".into());
+        let c = c.validated().unwrap();
+        assert_eq!(c.pairs[0].label.as_deref(), Some("Strafe"));
+        assert_eq!(c.pairs[1].label, None);
+    }
+
+    #[test]
+    fn save_and_load_roundtrip() {
+        let dir = env::temp_dir().join(format!("snaptap-cfg-{}", std::process::id()));
+        let path = dir.join("config.json");
+        let c = cfg(&[("KEY_Q", "KEY_E")]);
+        c.save(&path).unwrap();
+        assert_eq!(Config::load(&path), c);
+        fs::write(&path, "{ broken").unwrap();
+        assert_eq!(Config::load(&path), Config::default());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn missing_file_gives_default() {
+        assert_eq!(
+            Config::load(Path::new("/nonexistent/snaptap.json")),
+            Config::default()
+        );
+    }
+}

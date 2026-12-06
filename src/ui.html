@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>SnapTap</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237c9cff'/%3E%3Cpath d='M9 12h14l-4-4M23 20H9l4 4' stroke='%230f1115' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #0d0f14;
+    --panel: #151820;
+    --panel-2: #1b1f29;
+    --line: #262b37;
+    --text: #e6e9f0;
+    --muted: #8b93a7;
+    --dim: #5b6377;
+    --accent: #7c9cff;
+    --green: #4ade80;
+    --red: #f87171;
+    --radius: 14px;
+    --u: 46px;
+    --gap: 6px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: radial-gradient(1200px 600px at 10% -10%, #1a2140 0%, transparent 60%), var(--bg);
+    color: var(--text);
+    font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Inter", sans-serif;
+    min-height: 100vh;
+  }
+  button { font: inherit; color: inherit; }
+  code, .mono { font-family: ui-monospace, "JetBrains Mono", "Fira Code", monospace; }
+
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 24px 48px; }
+
+  header.top {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    margin-bottom: 24px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
+  .brand svg { width: 30px; height: 30px; }
+  .status {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 12px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line);
+    color: var(--muted); font-size: 13px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
+  .status.on { color: var(--text); }
+  .status.on .dot { background: var(--green); box-shadow: 0 0 0 4px rgba(74, 222, 128, .15); }
+  .status.err .dot { background: var(--red); box-shadow: 0 0 0 4px rgba(248, 113, 113, .15); }
+  .spacer { flex: 1; }
+  .actions { display: flex; gap: 10px; }
+
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 16px; border-radius: 10px; cursor: pointer;
+    background: var(--panel-2); border: 1px solid var(--line);
+    font-weight: 550; transition: background .15s, border-color .15s, transform .05s;
+  }
+  .btn:hover { background: #232836; border-color: #333a4a; }
+  .btn:active { transform: translateY(1px); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #0d0f14; }
+  .btn.primary:hover { background: #95afff; }
+  .btn.danger { color: var(--red); border-color: rgba(248, 113, 113, .35); background: rgba(248, 113, 113, .06); }
+  .btn.danger:hover { background: rgba(248, 113, 113, .14); }
+  .btn.danger.solid { background: var(--red); color: #0d0f14; border-color: var(--red); }
+  .btn svg { width: 16px; height: 16px; }
+
+  .card {
+    background: color-mix(in srgb, var(--panel) 92%, transparent);
+    border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 20px; backdrop-filter: blur(6px);
+  }
+  .card + .card, .grid { margin-top: 18px; }
+  .grid > .card { margin-top: 0; }
+  .card-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; }
+  h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .hint { margin: 0; color: var(--muted); font-size: 13px; }
+  .grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } :root { --u: 36px; --gap: 4px; } }
+
+  /* keyboard */
+  .kbd-scroll { overflow-x: auto; padding-bottom: 4px; }
+  .kbd { display: flex; gap: calc(var(--u) * .5); width: max-content; margin: 0 auto; }
+  .block { display: flex; flex-direction: column; gap: var(--gap); }
+  .row { display: flex; gap: var(--gap); }
+  .row.fn { margin-bottom: calc(var(--u) * .25); }
+  .key, .gap { height: var(--u); flex: none; }
+  .key {
+    position: relative; cursor: pointer; user-select: none;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 8px; border: 1px solid #2a3040; border-bottom-width: 3px;
+    background: linear-gradient(#1f2430, #1a1e28);
+    color: #c9cfdd; font-size: 13px; font-weight: 550;
+    transition: transform .06s, background .15s, border-color .15s, box-shadow .15s;
+  }
+  .key.small { font-size: 11px; color: var(--muted); }
+  .key:hover { border-color: #3a4256; background: linear-gradient(#252b39, #1e2330); }
+  .key:active { transform: translateY(1px); }
+  .key.paired {
+    color: #0d0f14; border-color: color-mix(in srgb, var(--c) 70%, black);
+    background: var(--c); font-weight: 650;
+  }
+  .key.paired .partner {
+    position: absolute; right: 4px; bottom: 1px; font-size: 9px; font-weight: 600; opacity: .65;
+  }
+  .key.selected { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+  .key.flash { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c); }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 2px var(--bg), 0 0 0 6px color-mix(in srgb, var(--accent) 40%, transparent); } }
+
+  /* pairs */
+  ul { list-style: none; margin: 0; padding: 0; }
+  .pairs li {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 10px; border-radius: 10px; border: 1px solid transparent;
+    transition: background .15s, border-color .15s;
+  }
+  .pairs li + li { margin-top: 4px; }
+  .pairs li:hover, .pairs li.flash { background: var(--panel-2); border-color: var(--line); }
+  .swatch { width: 10px; height: 10px; border-radius: 3px; background: var(--c); flex: none; }
+  .cap {
+    min-width: 34px; padding: 3px 8px; text-align: center; border-radius: 6px;
+    background: var(--panel-2); border: 1px solid var(--line); border-bottom-width: 2px;
+    font-size: 12px; font-weight: 600;
+  }
+  .arrow { color: var(--dim); }
+  .label {
+    flex: 1; min-width: 0; padding: 6px 10px; border-radius: 8px;
+    background: transparent; border: 1px solid transparent; color: var(--text); font: inherit;
+  }
+  .label::placeholder { color: var(--dim); }
+  .label:hover { border-color: var(--line); }
+  .label:focus { outline: none; border-color: var(--accent); background: var(--bg); }
+  .icon-btn {
+    width: 30px; height: 30px; border-radius: 8px; border: 0; cursor: pointer;
+    background: transparent; color: var(--dim); display: grid; place-items: center;
+  }
+  .icon-btn:hover { background: rgba(248, 113, 113, .12); color: var(--red); }
+  .icon-btn svg { width: 15px; height: 15px; }
+  .empty { color: var(--muted); padding: 14px 10px; font-size: 13px; }
+
+  /* devices */
+  .devices li { display: flex; align-items: center; gap: 12px; padding: 10px 4px; }
+  .devices li + li { border-top: 1px solid var(--line); }
+  .dev-icon { width: 34px; height: 34px; border-radius: 9px; background: var(--panel-2); display: grid; place-items: center; color: var(--accent); flex: none; }
+  .dev-icon svg { width: 18px; height: 18px; }
+  .dev-name { font-weight: 550; }
+  .dev-path { color: var(--muted); font-size: 12px; }
+
+  /* toast, overlay, dialog */
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px);
+    padding: 10px 16px; border-radius: 10px; max-width: min(560px, 90vw);
+    background: #2a1517; border: 1px solid rgba(248, 113, 113, .4); color: #fecaca;
+    opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s;
+  }
+  .toast.info { background: var(--panel-2); border-color: var(--line); color: var(--text); }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .overlay {
+    position: fixed; inset: 0; display: grid; place-items: center;
+    background: rgba(8, 9, 12, .82); backdrop-filter: blur(6px); z-index: 10;
+  }
+  .overlay[hidden] { display: none; }
+  .overlay-box { text-align: center; max-width: 420px; padding: 32px; }
+  .overlay-box h2 { font-size: 20px; margin-bottom: 10px; }
+  .overlay-box p { color: var(--muted); margin: 6px 0; }
+  .overlay-box code { display: inline-block; margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); color: var(--text); }
+  dialog {
+    border: 1px solid var(--line); border-radius: var(--radius); padding: 24px;
+    background: var(--panel); color: var(--text); max-width: 400px;
+  }
+  dialog::backdrop { background: rgba(8, 9, 12, .7); backdrop-filter: blur(3px); }
+  dialog h2 { font-size: 17px; margin-bottom: 8px; }
+  dialog p { color: var(--muted); margin: 0 0 20px; }
+  dialog .actions { justify-content: flex-end; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#7c9cff"/><path d="M9 12h14l-4-4M23 20H9l4 4" stroke="#0d0f14" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      snaptap
+    </div>
+    <div class="status" id="status"><span class="dot"></span><span id="status-text">connecting…</span></div>
+    <div class="spacer"></div>
+    <div class="actions">
+      <button class="btn" id="toggle" disabled>…</button>
+      <button class="btn danger" id="kill">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+        Kill
+      </button>
+    </div>
+  </header>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Keyboard</h2>
+      <p class="hint" id="hint">Click two keys to pair them. Click a paired key to find its pair.</p>
+    </div>
+    <div class="kbd-scroll"><div class="kbd" id="kbd"></div></div>
+  </section>
+
+  <div class="grid">
+    <section class="card">
+      <div class="card-head"><h2>Pairs</h2><p class="hint">When both keys are held, only the last one pressed counts.</p></div>
+      <ul class="pairs" id="pairs"></ul>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Keyboards</h2></div>
+      <ul class="devices" id="devices"></ul>
+    </section>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="overlay" id="overlay" hidden>
+  <div class="overlay-box">
+    <h2 id="overlay-title">snaptap stopped</h2>
+    <p id="overlay-text">The daemon and this UI are no longer running. Keyboards work normally.</p>
+    <code>sudo systemctl start snaptap</code>
+  </div>
+</div>
+
+<dialog id="confirm">
+  <h2>Kill snaptap?</h2>
+  <p>The daemon stops completely and this page goes offline. Keyboards return to normal until the service is started again.</p>
+  <div class="actions">
+    <button class="btn" value="cancel" id="confirm-cancel">Cancel</button>
+    <button class="btn danger solid" id="confirm-kill">Kill</button>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+
+const COLORS = ["#7c9cff", "#f472b6", "#4ade80", "#fbbf24", "#a78bfa", "#22d3ee", "#fb923c", "#f87171"];
+const ICON_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const ICON_KBD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>';
+
+// [name, width] rows; null name = gap. Labels come from /api/keys.
+const k = (n, w = 1) => [n, w];
+const g = (w) => [null, w];
+const MAIN = [
+  [k("KEY_ESC"), g(1), k("KEY_F1"), k("KEY_F2"), k("KEY_F3"), k("KEY_F4"), g(.5), k("KEY_F5"), k("KEY_F6"), k("KEY_F7"), k("KEY_F8"), g(.5), k("KEY_F9"), k("KEY_F10"), k("KEY_F11"), k("KEY_F12")],
+  [k("KEY_GRAVE"), k("KEY_1"), k("KEY_2"), k("KEY_3"), k("KEY_4"), k("KEY_5"), k("KEY_6"), k("KEY_7"), k("KEY_8"), k("KEY_9"), k("KEY_0"), k("KEY_MINUS"), k("KEY_EQUAL"), k("KEY_BACKSPACE", 2)],
+  [k("KEY_TAB", 1.5), k("KEY_Q"), k("KEY_W"), k("KEY_E"), k("KEY_R"), k("KEY_T"), k("KEY_Y"), k("KEY_U"), k("KEY_I"), k("KEY_O"), k("KEY_P"), k("KEY_LEFTBRACE"), k("KEY_RIGHTBRACE"), k("KEY_BACKSLASH", 1.5)],
+  [k("KEY_CAPSLOCK", 1.75), k("KEY_A"), k("KEY_S"), k("KEY_D"), k("KEY_F"), k("KEY_G"), k("KEY_H"), k("KEY_J"), k("KEY_K"), k("KEY_L"), k("KEY_SEMICOLON"), k("KEY_APOSTROPHE"), k("KEY_ENTER", 2.25)],
+  [k("KEY_LEFTSHIFT", 2.25), k("KEY_Z"), k("KEY_X"), k("KEY_C"), k("KEY_V"), k("KEY_B"), k("KEY_N"), k("KEY_M"), k("KEY_COMMA"), k("KEY_DOT"), k("KEY_SLASH"), k("KEY_RIGHTSHIFT", 2.75)],
+  [k("KEY_LEFTCTRL", 1.25), k("KEY_LEFTMETA", 1.25), k("KEY_LEFTALT", 1.25), k("KEY_SPACE", 6.25), k("KEY_RIGHTALT", 1.25), k("KEY_RIGHTMETA", 1.25), k("KEY_COMPOSE", 1.25), k("KEY_RIGHTCTRL", 1.25)],
+];
+const NAV = [
+  [k("KEY_SYSRQ"), k("KEY_SCROLLLOCK"), g(1)],
+  [k("KEY_INSERT"), k("KEY_HOME"), k("KEY_PAGEUP")],
+  [k("KEY_DELETE"), k("KEY_END"), k("KEY_PAGEDOWN")],
+  [g(1)],
+  [g(1), k("KEY_UP"), g(1)],
+  [k("KEY_LEFT"), k("KEY_DOWN"), k("KEY_RIGHT")],
+];
+const ARROWS = { KEY_UP: "↑", KEY_DOWN: "↓", KEY_LEFT: "←", KEY_RIGHT: "→" };
+
+let labels = {};          // KEY_A -> "A"
+let config = null;        // { pairs: [...] }
+let state = null;         // last /api/state
+let selected = null;      // first key of a pair being created
+let killed = false;
+const keyEls = {};
+
+const $ = (id) => document.getElementById(id);
+const short = (name) => ARROWS[name] || (labels[name] || name.replace("KEY_", "")).replace(/^(L|R)\./, "");
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.status + " " + res.statusText);
+  return data;
+}
+
+let toastTimer;
+function toast(msg, kind = "error") {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = "toast show " + (kind === "info" ? "info" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.className = "toast"), 3200);
+}
+
+function px(w) {
+  return "calc(var(--u) * " + w + " + var(--gap) * " + (Math.ceil(w) - 1) + ")";
+}
+
+function buildKeyboard() {
+  const root = $("kbd");
+  root.textContent = "";
+  for (const rows of [MAIN, NAV]) {
+    const block = document.createElement("div");
+    block.className = "block";
+    rows.forEach((row, i) => {
+      const r = document.createElement("div");
+      r.className = "row" + (i === 0 ? " fn" : "");
+      for (const [name, w] of row) {
+        const el = document.createElement(name ? "button" : "div");
+        el.style.width = px(w);
+        if (!name) { el.className = "gap"; r.append(el); continue; }
+        const text = short(name);
+        el.className = "key" + (text.length > 2 && !ARROWS[name] ? " small" : "");
+        el.title = labels[name] || name;
+        el.dataset.key = name;
+        const span = document.createElement("span");
+        span.textContent = text;
+        el.append(span);
+        el.addEventListener("click", () => onKey(name));
+        keyEls[name] = el;
+        r.append(el);
+      }
+      block.append(r);
+    });
+    root.append(block);
+  }
+}
+
+function pairOf(name) {
+  if (!config) return -1;
+  return config.pairs.findIndex((p) => p.a === name || p.b === name);
+}
+
+function renderKeys() {
+  for (const [name, el] of Object.entries(keyEls)) {
+    const i = pairOf(name);
+    el.classList.toggle("paired", i >= 0);
+    el.classList.toggle("selected", selected === name);
+    el.querySelector(".partner")?.remove();
+    if (i >= 0) {
+      const p = config.pairs[i];
+      el.style.setProperty("--c", COLORS[i % COLORS.length]);
+      const partner = document.createElement("span");
+      partner.className = "partner";
+      partner.textContent = short(p.a === name ? p.b : p.a);
+      el.append(partner);
+    } else {
+      el.style.removeProperty("--c");
+    }
+  }
+  $("hint").textContent = selected
+    ? "Now click the opposing key for " + short(selected) + ". Esc to cancel."
+    : "Click two keys to pair them. Click a paired key to find its pair.";
+}
+
+function renderPairs() {
+  const list = $("pairs");
+  list.textContent = "";
+  if (!config.pairs.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = "No pairs. Click two keys on the keyboard above.";
+    list.append(li);
+    return;
+  }
+  config.pairs.forEach((p, i) => {
+    const li = document.createElement("li");
+    li.style.setProperty("--c", COLORS[i % COLORS.length]);
+    li.dataset.index = i;
+    const sw = document.createElement("span"); sw.className = "swatch";
+    const a = document.createElement("span"); a.className = "cap"; a.textContent = short(p.a);
+    const arrow = document.createElement("span"); arrow.className = "arrow"; arrow.textContent = "⇄";
+    const b = document.createElement("span"); b.className = "cap"; b.textContent = short(p.b);
+    const label = document.createElement("input");
+    label.className = "label"; label.placeholder = "Add label"; label.maxLength = 80;
+    label.value = p.label || "";
+    label.addEventListener("keydown", (e) => { if (e.key === "Enter") label.blur(); });
+    label.addEventListener("change", () => {
+      const next = structuredClone(config);
+      next.pairs[i].label = label.value.trim() || undefined;
+      save(next);
+    });
+    const del = document.createElement("button");
+    del.className = "icon-btn"; del.title = "Remove pair"; del.innerHTML = ICON_X;
+    del.addEventListener("click", () => {
+      const next = structuredClone(config);
+      next.pairs.splice(i, 1);
+      save(next);
+    });
+    li.append(sw, a, arrow, b, label, del);
+    list.append(li);
+  });
+}
+
+function renderDevices() {
+  const list = $("devices");
+  list.textContent = "";
+  if (!state.devices.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = state.enabled ? "No keyboards grabbed. Plug one in or check the service log." : "Snap tap is off. Keyboards are released.";
+    list.append(li);
+    return;
+  }
+  for (const d of state.devices) {
+    const li = document.createElement("li");
+    const icon = document.createElement("div"); icon.className = "dev-icon"; icon.innerHTML = ICON_KBD;
+    const text = document.createElement("div");
+    const name = document.createElement("div"); name.className = "dev-name"; name.textContent = d.name || "Unnamed keyboard";
+    const path = document.createElement("div"); path.className = "dev-path mono"; path.textContent = d.path;
+    text.append(name, path);
+    li.append(icon, text);
+    list.append(li);
+  }
+}
+
+function renderStatus(error) {
+  const st = $("status"), text = $("status-text"), btn = $("toggle");
+  st.className = "status";
+  if (error || !state) {
+    st.classList.add("err");
+    text.textContent = "disconnected";
+    btn.disabled = true;
+    return;
+  }
+  st.classList.toggle("on", state.enabled);
+  const n = state.devices.length;
+  text.textContent = state.enabled ? "active · " + n + " keyboard" + (n === 1 ? "" : "s") : "off";
+  btn.disabled = false;
+  btn.className = "btn " + (state.enabled ? "" : "primary");
+  btn.textContent = state.enabled ? "Turn off" : "Turn on";
+}
+
+let lastConfigJson = "";
+function applyState(s) {
+  state = s;
+  const json = JSON.stringify(s.config);
+  // Don't re-render pairs under the user's cursor while they edit a label.
+  const editing = document.activeElement?.classList.contains("label");
+  if (json !== lastConfigJson && !editing) {
+    lastConfigJson = json;
+    config = structuredClone(s.config);
+    renderPairs();
+    renderKeys();
+  }
+  renderDevices();
+  renderStatus();
+}
+
+async function save(next) {
+  config = next;
+  renderPairs();
+  renderKeys();
+  try {
+    applyState(await api("PUT", "/api/config", next));
+  } catch (e) {
+    toast(e.message);
+    lastConfigJson = "";
+    refresh();
+  }
+}
+
+function flash(i) {
+  const p = config.pairs[i];
+  const els = [keyEls[p.a], keyEls[p.b], $("pairs").querySelector('[data-index="' + i + '"]')];
+  els.forEach((el) => el?.classList.add("flash"));
+  setTimeout(() => els.forEach((el) => el?.classList.remove("flash")), 900);
+}
+
+function onKey(name) {
+  if (!config) return;
+  const i = pairOf(name);
+  if (!selected) {
+    if (i >= 0) { flash(i); return; }
+    selected = name;
+    renderKeys();
+    return;
+  }
+  if (selected === name) { selected = null; renderKeys(); return; }
+  if (i >= 0) { toast(short(name) + " is already in a pair. Remove that pair first."); flash(i); return; }
+  const next = structuredClone(config);
+  next.pairs.push({ a: selected, b: name });
+  selected = null;
+  save(next);
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && selected) { selected = null; renderKeys(); }
+});
+
+$("toggle").addEventListener("click", async () => {
+  const btn = $("toggle");
+  btn.disabled = true;
+  try {
+    applyState(await api("POST", state.enabled ? "/api/disable" : "/api/enable"));
+    // The daemon applies the change within ~100 ms; refresh to show grabbed devices.
+    setTimeout(refresh, 400);
+  } catch (e) {
+    toast(e.message);
+    btn.disabled = false;
+  }
+});
+
+$("kill").addEventListener("click", () => $("confirm").showModal());
+$("confirm-cancel").addEventListener("click", () => $("confirm").close());
+$("confirm-kill").addEventListener("click", async () => {
+  $("confirm").close();
+  try {
+    await api("POST", "/api/kill");
+    killed = true;
+    $("overlay").hidden = false;
+  } catch (e) {
+    toast(e.message);
+  }
+});
+
+async function refresh() {
+  if (killed) return;
+  try {
+    applyState(await api("GET", "/api/state"));
+  } catch {
+    renderStatus(true);
+  }
+}
+
+async function init() {
+  try {
+    const keys = await api("GET", "/api/keys");
+    labels = Object.fromEntries(keys.map((k) => [k.name, k.label]));
+  } catch (e) {
+    toast("Cannot reach snaptap: " + e.message);
+  }
+  buildKeyboard();
+  await refresh();
+  setInterval(refresh, 1000);
+}
+
+init();
+</script>
+</body>
+</html>

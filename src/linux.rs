@@ -1,15 +1,19 @@
 use std::ffi::{CStr, c_int};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::{mem, ptr, slice, thread};
 
+use crate::config::{self, Config};
 use crate::core::{Ev, SnapTap};
+use crate::keys;
+use crate::web::{self, DeviceInfo, Shared};
 
 const EV_SYN: u16 = 0x00;
 const EV_KEY: u16 = 0x01;
@@ -21,14 +25,10 @@ const BUS_USB: u16 = 0x03;
 const INPUT_DIR: &str = "/dev/input";
 const VIRTUAL_NAME: &str = "SnapTap Virtual Keyboard";
 
-const KEY_W: u16 = 17;
 const KEY_A: u16 = 30;
-const KEY_S: u16 = 31;
 const KEY_D: u16 = 32;
-const KEY_UP: u16 = 103;
 const KEY_LEFT: u16 = 105;
 const KEY_RIGHT: u16 = 106;
-const KEY_DOWN: u16 = 108;
 
 // _IOC encoding from <asm-generic/ioctl.h>; libc doesn't provide the evdev/uinput requests.
 const IOC_WRITE: u32 = 1;
@@ -46,6 +46,10 @@ const fn eviocgname(len: usize) -> libc::Ioctl {
     ioc(IOC_READ, b'E', 0x06, len)
 }
 
+const fn eviocgkey(len: usize) -> libc::Ioctl {
+    ioc(IOC_READ, b'E', 0x18, len)
+}
+
 const EVIOCGRAB: libc::Ioctl = ioc(IOC_WRITE, b'E', 0x90, mem::size_of::<c_int>());
 const UI_SET_EVBIT: libc::Ioctl = ioc(IOC_WRITE, b'U', 100, mem::size_of::<c_int>());
 const UI_SET_KEYBIT: libc::Ioctl = ioc(IOC_WRITE, b'U', 101, mem::size_of::<c_int>());
@@ -53,9 +57,14 @@ const UI_DEV_SETUP: libc::Ioctl = ioc(IOC_WRITE, b'U', 3, mem::size_of::<libc::u
 const UI_DEV_CREATE: libc::Ioctl = ioc(0, b'U', 1, 0);
 
 static RUNNING: AtomicBool = AtomicBool::new(true);
+static RELOAD: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_signal(_: c_int) {
     RUNNING.store(false, Ordering::Relaxed);
+}
+
+extern "C" fn on_reload(_: c_int) {
+    RELOAD.store(true, Ordering::Relaxed);
 }
 
 // --- device detection ---
@@ -94,23 +103,44 @@ fn device_name(f: &File) -> String {
         .unwrap_or_default()
 }
 
-fn try_grab(path: &Path) -> Option<File> {
-    let f = OpenOptions::new()
+/// Grabbing while a key is held would swallow its release, so the compositor
+/// would see it stuck (e.g. the Enter that launched us). Wait up to 1 s.
+fn wait_keys_released(f: &File) {
+    let mut keys = [0u8; KEY_MAX / 8 + 1];
+    for _ in 0..100 {
+        // SAFETY: buffer length matches the request.
+        let r = unsafe { libc::ioctl(f.as_raw_fd(), eviocgkey(keys.len()), keys.as_mut_ptr()) };
+        if r < 0 || keys.iter().all(|&b| b == 0) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+struct Keyboard {
+    path: PathBuf,
+    name: String,
+    file: File,
+}
+
+fn try_grab(path: &Path) -> Option<Keyboard> {
+    let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
         .open(path)
         .ok()?;
-    if !is_keyboard(&f) {
+    if !is_keyboard(&file) {
         return None;
     }
-    let name = device_name(&f);
+    let name = device_name(&file);
     // Our own virtual device looks like a keyboard too; grabbing it would loop events back.
     if name == VIRTUAL_NAME {
         return None;
     }
 
+    wait_keys_released(&file);
     // SAFETY: EVIOCGRAB takes an int argument by value.
-    if unsafe { libc::ioctl(f.as_raw_fd(), EVIOCGRAB, 1 as c_int) } < 0 {
+    if unsafe { libc::ioctl(file.as_raw_fd(), EVIOCGRAB, 1 as c_int) } < 0 {
         eprintln!(
             "Cannot grab {} - add user to 'input' group or run with sudo",
             path.display()
@@ -119,10 +149,14 @@ fn try_grab(path: &Path) -> Option<File> {
     }
 
     println!("Grabbed: {} ({name})", path.display());
-    Some(f)
+    Some(Keyboard {
+        path: path.to_owned(),
+        name,
+        file,
+    })
 }
 
-fn open_keyboards() -> Vec<File> {
+fn open_keyboards() -> Vec<Keyboard> {
     let entries = match fs::read_dir(INPUT_DIR) {
         Ok(e) => e,
         Err(e) => {
@@ -131,11 +165,15 @@ fn open_keyboards() -> Vec<File> {
         }
     };
 
-    entries
+    let kbds: Vec<_> = entries
         .flatten()
         .filter(|ent| ent.file_name().to_string_lossy().starts_with("event"))
         .filter_map(|ent| try_grab(&ent.path()))
-        .collect()
+        .collect();
+    if kbds.is_empty() {
+        eprintln!("No keyboards found or none could be grabbed.");
+    }
+    kbds
 }
 
 fn watch_input_dir() -> Option<File> {
@@ -182,132 +220,234 @@ fn created_devices(mut ino: &File) -> Vec<PathBuf> {
 
 // --- virtual device ---
 
-fn create_virtual() -> Option<File> {
-    let Ok(f) = OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open("/dev/uinput")
-    else {
-        eprintln!("Cannot open /dev/uinput. Try: sudo modprobe uinput");
-        return None;
-    };
-    let fd = f.as_raw_fd();
+struct Output {
+    file: File,
+    /// Keys currently pressed on the virtual device, so they can be released
+    /// when their source device disappears or snap tap is turned off.
+    down: Vec<bool>,
+}
 
-    // SAFETY: plain ioctls on an open uinput fd; setup struct is fully initialized.
-    unsafe {
-        for ev in [EV_KEY, EV_SYN, EV_REP] {
-            libc::ioctl(fd, UI_SET_EVBIT, ev as c_int);
-        }
-        for k in 0..KEY_MAX {
-            libc::ioctl(fd, UI_SET_KEYBIT, k as c_int);
-        }
-
-        let mut us: libc::uinput_setup = mem::zeroed();
-        us.id.bustype = BUS_USB;
-        us.id.vendor = 0x1234;
-        us.id.product = 0x5678;
-        for (dst, &src) in us.name.iter_mut().zip(VIRTUAL_NAME.as_bytes()) {
-            *dst = src as libc::c_char;
-        }
-
-        if libc::ioctl(fd, UI_DEV_SETUP, &us) < 0 || libc::ioctl(fd, UI_DEV_CREATE) < 0 {
-            eprintln!("Cannot create virtual device");
+impl Output {
+    fn create() -> Option<Self> {
+        let Ok(file) = OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open("/dev/uinput")
+        else {
+            eprintln!("Cannot open /dev/uinput. Try: sudo modprobe uinput");
             return None;
+        };
+        let fd = file.as_raw_fd();
+
+        // SAFETY: plain ioctls on an open uinput fd; setup struct is fully initialized.
+        unsafe {
+            for ev in [EV_KEY, EV_SYN, EV_REP] {
+                libc::ioctl(fd, UI_SET_EVBIT, ev as c_int);
+            }
+            for k in 0..KEY_MAX {
+                libc::ioctl(fd, UI_SET_KEYBIT, k as c_int);
+            }
+
+            let mut us: libc::uinput_setup = mem::zeroed();
+            us.id.bustype = BUS_USB;
+            us.id.vendor = 0x1234;
+            us.id.product = 0x5678;
+            for (dst, &src) in us.name.iter_mut().zip(VIRTUAL_NAME.as_bytes()) {
+                *dst = src as libc::c_char;
+            }
+
+            if libc::ioctl(fd, UI_DEV_SETUP, &us) < 0 || libc::ioctl(fd, UI_DEV_CREATE) < 0 {
+                eprintln!("Cannot create virtual device");
+                return None;
+            }
+        }
+        Some(Self {
+            file,
+            down: vec![false; KEY_MAX + 1],
+        })
+    }
+
+    fn emit(&self, type_: u16, code: u16, value: i32) -> io::Result<()> {
+        // SAFETY: input_event is plain data; all-zero is valid.
+        let mut ev: libc::input_event = unsafe { mem::zeroed() };
+        ev.type_ = type_;
+        ev.code = code;
+        ev.value = value;
+        // SAFETY: viewing a plain repr(C) struct as bytes.
+        let bytes = unsafe {
+            slice::from_raw_parts(
+                ptr::from_ref(&ev).cast::<u8>(),
+                mem::size_of::<libc::input_event>(),
+            )
+        };
+        loop {
+            match (&self.file).write(bytes) {
+                Ok(n) if n == bytes.len() => return Ok(()),
+                Ok(_) => return Err(io::Error::other("short write")),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    let mut pfd = libc::pollfd {
+                        fd: self.file.as_raw_fd(),
+                        events: libc::POLLOUT,
+                        revents: 0,
+                    };
+                    // SAFETY: single valid pollfd.
+                    if unsafe { libc::poll(&mut pfd, 1, 100) } <= 0 {
+                        return Err(e);
+                    }
+                }
+                Err(e) => return Err(e),
+            }
         }
     }
-    Some(f)
-}
 
-fn emit(mut out: &File, type_: u16, code: u16, value: i32) {
-    // SAFETY: input_event is plain data; all-zero is valid.
-    let mut ev: libc::input_event = unsafe { mem::zeroed() };
-    ev.type_ = type_;
-    ev.code = code;
-    ev.value = value;
-    // SAFETY: viewing a plain repr(C) struct as bytes.
-    let bytes = unsafe {
-        slice::from_raw_parts(
-            ptr::from_ref(&ev).cast::<u8>(),
-            mem::size_of::<libc::input_event>(),
-        )
-    };
-    let _ = out.write(bytes);
-}
-
-fn emit_key(out: &File, code: u16, ev: Ev) {
-    let value = match ev {
-        Ev::Up => 0,
-        Ev::Down => 1,
-        Ev::Repeat => 2,
-    };
-    emit(out, EV_KEY, code, value);
-    emit(out, EV_SYN, SYN_REPORT, 0);
-}
-
-pub fn run() -> ExitCode {
-    // SAFETY: the handler only touches an atomic.
-    unsafe {
-        let handler = on_signal as extern "C" fn(c_int) as libc::sighandler_t;
-        libc::signal(libc::SIGINT, handler);
-        libc::signal(libc::SIGTERM, handler);
+    fn key(&mut self, code: u16, ev: Ev) -> io::Result<()> {
+        let value = match ev {
+            Ev::Up => 0,
+            Ev::Down => 1,
+            Ev::Repeat => 2,
+        };
+        if let Some(d) = self.down.get_mut(code as usize) {
+            match ev {
+                Ev::Up => *d = false,
+                Ev::Down => *d = true,
+                Ev::Repeat => {}
+            }
+        }
+        self.emit(EV_KEY, code, value)?;
+        self.emit(EV_SYN, SYN_REPORT, 0)
     }
 
-    // Closing the fds releases the grabs and destroys the virtual device.
-    let mut kbds = open_keyboards();
-    if kbds.is_empty() {
-        eprintln!("No keyboards found or none could be grabbed.");
-        return ExitCode::FAILURE;
+    fn release_all(&mut self) -> io::Result<()> {
+        let held: Vec<u16> = (0..self.down.len())
+            .filter(|&c| self.down[c])
+            .map(|c| c as u16)
+            .collect();
+        for code in held {
+            self.key(code, Ev::Up)?;
+        }
+        Ok(())
+    }
+}
+
+// --- daemon ---
+
+fn snap_tap(cfg: &Config) -> SnapTap<u16> {
+    let pairs: Vec<(u16, u16)> = cfg
+        .pairs
+        .iter()
+        .filter_map(|p| Some((keys::code(&p.a)?, keys::code(&p.b)?)))
+        .collect();
+    SnapTap::new(&pairs)
+}
+
+struct Daemon {
+    shared: Arc<Shared>,
+    config_path: PathBuf,
+    out: Output,
+    ino: File,
+    kbds: Vec<Keyboard>,
+    tap: SnapTap<u16>,
+    enabled: bool,
+    applied_rev: Option<u64>,
+}
+
+impl Daemon {
+    fn publish_devices(&self) {
+        self.shared.lock().devices = self
+            .kbds
+            .iter()
+            .map(|k| DeviceInfo {
+                path: k.path.display().to_string(),
+                name: k.name.clone(),
+            })
+            .collect();
     }
 
-    let Some(out) = create_virtual() else {
-        return ExitCode::FAILURE;
-    };
+    /// Releases everything we hold on the virtual device and forgets pair state.
+    fn reset_output(&mut self) -> io::Result<()> {
+        self.tap.reset();
+        self.out.release_all()
+    }
 
-    // wait for virtual device to appear in /dev/input
-    thread::sleep(Duration::from_millis(100));
+    /// Applies commands from the web UI / signals. Returns false to quit.
+    fn sync(&mut self) -> io::Result<bool> {
+        if RELOAD.swap(false, Ordering::Relaxed) {
+            let cfg = Config::load(&self.config_path);
+            self.shared.lock().set_config(cfg);
+            println!("Config reloaded from {}", self.config_path.display());
+        }
 
-    // Watch after the virtual device exists so its own creation isn't reported.
-    let Some(ino) = watch_input_dir() else {
-        eprintln!("Cannot watch {INPUT_DIR} for new devices");
-        return ExitCode::FAILURE;
-    };
+        let (quit, enabled, rev, cfg) = {
+            let s = self.shared.lock();
+            let changed = self.applied_rev != Some(s.config_rev);
+            (
+                s.quit,
+                s.enabled,
+                s.config_rev,
+                changed.then(|| s.config.clone()),
+            )
+        };
+        if quit {
+            println!("Kill requested from web UI.");
+            return Ok(false);
+        }
 
-    let mut tap = SnapTap::new(&[
-        (KEY_A, KEY_D),
-        (KEY_W, KEY_S),
-        (KEY_LEFT, KEY_RIGHT),
-        (KEY_UP, KEY_DOWN),
-    ]);
+        if let Some(cfg) = cfg {
+            self.out.release_all()?;
+            self.tap = snap_tap(&cfg);
+            self.applied_rev = Some(rev);
+            println!("Config applied: {} pair(s)", cfg.pairs.len());
+        }
 
-    println!("Snap Tap active. Press Ctrl+C to stop.");
+        if enabled != self.enabled {
+            self.enabled = enabled;
+            // Dropping the files releases the grabs.
+            self.kbds = if enabled {
+                open_keyboards()
+            } else {
+                Vec::new()
+            };
+            self.reset_output()?;
+            self.publish_devices();
+            println!("Snap tap {}", if enabled { "enabled" } else { "disabled" });
+        }
+        Ok(true)
+    }
 
-    let mut buf = [0u8; mem::size_of::<libc::input_event>()];
-    while RUNNING.load(Ordering::Relaxed) {
-        let mut pfds: Vec<libc::pollfd> = std::iter::once(&ino)
-            .chain(&kbds)
+    fn poll_input(&mut self) -> io::Result<()> {
+        let mut pfds: Vec<libc::pollfd> = std::iter::once(&self.ino)
+            .chain(self.kbds.iter().map(|k| &k.file))
             .map(|f| libc::pollfd {
                 fd: f.as_raw_fd(),
                 events: libc::POLLIN,
                 revents: 0,
             })
             .collect();
-
         // SAFETY: pfds is a valid array of pollfd of the given length.
         if unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, 100) } <= 0 {
-            continue;
+            return Ok(());
         }
 
-        for (pfd, mut f) in pfds[1..].iter().zip(&kbds) {
-            // A disconnected device reports HUP/ERR forever, which would spin poll().
-            // Exit with failure so systemd (Restart=on-failure) restarts us and re-grabs.
+        let mut dead = Vec::new();
+        let mut buf = [0u8; mem::size_of::<libc::input_event>()];
+        for (i, (pfd, kbd)) in pfds[1..].iter().zip(&self.kbds).enumerate() {
             if pfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
-                eprintln!("Input device disconnected, exiting to re-grab keyboards.");
-                return ExitCode::FAILURE;
+                dead.push(i);
+                continue;
             }
             if pfd.revents & libc::POLLIN == 0 {
                 continue;
             }
-            while matches!(f.read(&mut buf), Ok(n) if n == buf.len()) {
+            loop {
+                match (&kbd.file).read(&mut buf) {
+                    Ok(n) if n == buf.len() => {}
+                    Err(e) if e.kind() != io::ErrorKind::WouldBlock => {
+                        dead.push(i);
+                        break;
+                    }
+                    _ => break,
+                }
                 // SAFETY: buf holds a full input_event written by the kernel.
                 let ev: libc::input_event = unsafe { ptr::read_unaligned(buf.as_ptr().cast()) };
                 match ev.type_ {
@@ -317,21 +457,93 @@ pub fn run() -> ExitCode {
                             1 => Ev::Down,
                             _ => Ev::Repeat,
                         };
-                        for (code, e) in tap.handle(ev.code, e).into_iter().flatten() {
-                            emit_key(&out, code, e);
+                        for (code, e) in self.tap.handle(ev.code, e).into_iter().flatten() {
+                            self.out.key(code, e)?;
                         }
                     }
                     EV_SYN => {} // we emit our own SYN
-                    _ => emit(&out, ev.type_, ev.code, ev.value),
+                    _ => self.out.emit(ev.type_, ev.code, ev.value)?,
                 }
             }
         }
 
-        if pfds[0].revents & libc::POLLIN != 0 {
-            kbds.extend(created_devices(&ino).iter().filter_map(|p| try_grab(p)));
+        if !dead.is_empty() {
+            for &i in dead.iter().rev() {
+                let k = self.kbds.remove(i);
+                eprintln!("Disconnected: {} ({})", k.path.display(), k.name);
+            }
+            self.reset_output()?;
+            self.publish_devices();
         }
+
+        if pfds[0].revents & libc::POLLIN != 0 {
+            let created = created_devices(&self.ino);
+            if self.enabled {
+                let before = self.kbds.len();
+                self.kbds.extend(created.iter().filter_map(|p| try_grab(p)));
+                if self.kbds.len() != before {
+                    self.publish_devices();
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn run() -> ExitCode {
+    // SAFETY: the handlers only touch atomics.
+    unsafe {
+        let stop = on_signal as extern "C" fn(c_int) as libc::sighandler_t;
+        libc::signal(libc::SIGINT, stop);
+        libc::signal(libc::SIGTERM, stop);
+        let reload = on_reload as extern "C" fn(c_int) as libc::sighandler_t;
+        libc::signal(libc::SIGHUP, reload);
     }
 
-    println!("\nShutting down.");
-    ExitCode::SUCCESS
+    let config_path = config::path();
+    let shared = Arc::new(Shared::new(Config::load(&config_path)));
+
+    let Some(out) = Output::create() else {
+        return ExitCode::FAILURE;
+    };
+    // wait for virtual device to appear in /dev/input
+    thread::sleep(Duration::from_millis(100));
+
+    // Watch after the virtual device exists so its own creation isn't reported.
+    let Some(ino) = watch_input_dir() else {
+        eprintln!("Cannot watch {INPUT_DIR} for new devices");
+        return ExitCode::FAILURE;
+    };
+
+    web::spawn(shared.clone(), config_path.clone());
+    println!("Web UI: {}", web::url());
+
+    let mut d = Daemon {
+        shared,
+        config_path,
+        out,
+        ino,
+        kbds: Vec::new(),
+        tap: SnapTap::new(&[]),
+        enabled: false,
+        applied_rev: None,
+    };
+
+    let result = (|| -> io::Result<()> {
+        while RUNNING.load(Ordering::Relaxed) && d.sync()? {
+            d.poll_input()?;
+        }
+        Ok(())
+    })();
+
+    match result {
+        Ok(()) => {
+            println!("Shutting down.");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("Virtual keyboard write failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }

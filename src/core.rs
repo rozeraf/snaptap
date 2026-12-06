@@ -30,6 +30,14 @@ impl<K: Copy + PartialEq> SnapTap<K> {
         Self { pairs }
     }
 
+    /// Forgets all held keys, e.g. after the devices they came from went away.
+    pub fn reset(&mut self) {
+        for p in &mut self.pairs {
+            p.a_down = false;
+            p.b_down = false;
+        }
+    }
+
     /// Returns the events to emit, in order.
     pub fn handle(&mut self, key: K, ev: Ev) -> [Option<(K, Ev)>; 2] {
         let found = self.pairs.iter_mut().find_map(|p| {
@@ -120,6 +128,15 @@ mod tests {
         t.handle(D, Ev::Down);
         assert_eq!(out(t.handle(A, Ev::Repeat)), []);
         assert_eq!(out(t.handle(A, Ev::Down)), []);
+    }
+
+    #[test]
+    fn reset_forgets_held_keys() {
+        let mut t = tap();
+        t.handle(A, Ev::Down);
+        t.reset();
+        assert_eq!(out(t.handle(D, Ev::Down)), [(D, Ev::Down)]);
+        assert_eq!(out(t.handle(D, Ev::Up)), [(D, Ev::Up)]);
     }
 
     #[test]

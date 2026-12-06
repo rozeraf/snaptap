@@ -1,6 +1,12 @@
+#[cfg(target_os = "linux")]
+mod config;
 mod core;
 #[cfg(target_os = "linux")]
+mod keys;
+#[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod web;
 #[cfg(windows)]
 mod windows;
 
