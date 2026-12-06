@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -10,6 +10,7 @@ const DEFAULT_PATH: &str = "/etc/snaptap/config.json";
 const MAX_PAIRS: usize = 32;
 const MAX_LABEL: usize = 80;
 const MAX_IGNORE: usize = 32;
+const MAX_NAME: usize = 40;
 
 pub fn is_device_id(id: &str) -> bool {
     id.split_once(':').is_some_and(|(v, p)| {
@@ -34,6 +35,9 @@ pub struct Config {
     /// whose receiver also exposes a keyboard interface).
     #[serde(default)]
     pub ignore: Vec<String>,
+    /// User-given device names by "vendor:product" (the kernel's are often generic).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<String, String>,
 }
 
 pub fn path() -> PathBuf {
@@ -55,6 +59,7 @@ impl Default for Config {
                 pair("KEY_UP", "KEY_DOWN", "Arrows V"),
             ],
             ignore: Vec::new(),
+            names: BTreeMap::new(),
         }
     }
 }
@@ -75,6 +80,26 @@ impl Config {
         }
         self.ignore.sort();
         self.ignore.dedup();
+
+        if self.names.len() > MAX_IGNORE {
+            return Err(format!("at most {MAX_IGNORE} device names are allowed"));
+        }
+        let mut names = BTreeMap::new();
+        for (id, name) in std::mem::take(&mut self.names) {
+            if !is_device_id(&id) {
+                return Err(format!("invalid device id {id:?} in names"));
+            }
+            let name = name.trim();
+            if name.chars().count() > MAX_NAME {
+                return Err(format!(
+                    "device name {name:?} is longer than {MAX_NAME} characters"
+                ));
+            }
+            if !name.is_empty() {
+                names.insert(id, name.to_owned());
+            }
+        }
+        self.names = names;
 
         let mut used = HashSet::new();
         for (i, p) in self.pairs.iter_mut().enumerate() {
@@ -156,7 +181,26 @@ mod tests {
                 })
                 .collect(),
             ignore: Vec::new(),
+            names: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn validates_device_names() {
+        let mut c = cfg(&[]);
+        c.names.insert("09da:1b9f".into(), "  Bloody B120 ".into());
+        c.names.insert("1d57:fa60".into(), "   ".into());
+        let c = c.validated().unwrap();
+        assert_eq!(c.names.len(), 1);
+        assert_eq!(c.names["09da:1b9f"], "Bloody B120");
+
+        let mut bad = cfg(&[]);
+        bad.names.insert("nope".into(), "x".into());
+        assert!(bad.validated().is_err());
+        let mut long = cfg(&[]);
+        long.names
+            .insert("09da:1b9f".into(), "x".repeat(MAX_NAME + 1));
+        assert!(long.validated().is_err());
     }
 
     #[test]
