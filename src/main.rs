@@ -1,14 +1,11 @@
-// Shared with Windows, where nothing uses them until the hook lands (plan stage 3).
-#[cfg_attr(windows, allow(dead_code))]
 mod config;
 mod core;
-#[cfg_attr(windows, allow(dead_code))]
 mod keys;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg_attr(windows, allow(dead_code))]
 mod web;
-#[cfg(windows)]
+// Its pure key logic is tested on every platform.
+#[cfg(any(windows, test))]
 mod windows;
 
 #[cfg(target_os = "linux")]

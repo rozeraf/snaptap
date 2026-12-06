@@ -118,12 +118,17 @@ fn live_json(held: &[u16], output: &[u16], source: Option<(&str, u16)>) -> Strin
     .to_string()
 }
 
-pub fn spawn(shared: Arc<Shared>, config_path: PathBuf) {
+/// Returns false if the port could not be opened.
+pub fn spawn(shared: Arc<Shared>, config_path: PathBuf) -> bool {
     match Server::http(ADDR) {
         Ok(server) => {
             thread::spawn(move || serve(&server, &shared, &config_path));
+            true
         }
-        Err(e) => eprintln!("Web UI disabled: cannot listen on {ADDR}: {e}"),
+        Err(e) => {
+            eprintln!("Web UI disabled: cannot listen on {ADDR}: {e}");
+            false
+        }
     }
 }
 
