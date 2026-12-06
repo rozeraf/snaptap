@@ -108,3 +108,20 @@ Pairs are stored in `/etc/snaptap/config.json` (override with `SNAPTAP_CONFIG`).
 After editing it by hand: `sudo systemctl reload snaptap`.
 
 Keyboards plugged in later are grabbed automatically; a disconnected keyboard is dropped and its held keys released.
+
+The **Devices** list groups event nodes per physical device and shows which one each key press comes from.
+Some mice (wireless receivers especially) also expose keyboard interfaces and can't be told apart from a keyboard
+automatically; switch them off there (stored as `"ignore": ["vendor:product"]` in the config).
+
+### QMK / VIA keyboards (experimental)
+
+If a keyboard exposes a QMK raw HID (VIA) interface, the UI offers its own layout as a tab next to *Standard*:
+the physical layout comes from the [VIA keyboard database](https://github.com/the-via/keyboards) (served by usevia.app)
+and the key behind each position is read from layer 0 of the keyboard's dynamic keymap over hidraw.
+
+> **Disclaimer.** This was written from the VIA/QMK sources and tested only against a simulated keyboard, never a real
+> VIA keyboard. Expect rough edges: keys that aren't a single plain key on layer 0 (layer switches, macros, mod-taps,
+> RGB controls) show up blank, rotated layouts may render imperfectly, and layout options default to the first choice
+> until you pick yours. Only keyboards with VIA firmware and an entry in the VIA database are supported.
+> Opening a VIA tab makes your browser download the definition from usevia.app, which reveals the keyboard's USB
+> vendor/product ID to that site. Snap tap itself does not depend on any of this; it keeps working with the standard layout.

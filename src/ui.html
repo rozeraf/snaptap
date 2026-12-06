@@ -19,7 +19,7 @@
     --green: #4ade80;
     --red: #f87171;
     --radius: 14px;
-    --u: 46px;
+    --u: 44px;
     --gap: 6px;
   }
   * { box-sizing: border-box; }
@@ -84,14 +84,10 @@
   @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } :root { --u: 36px; --gap: 4px; } }
 
   /* keyboard */
-  .kbd-scroll { overflow-x: auto; padding-bottom: 4px; }
-  .kbd { display: flex; gap: calc(var(--u) * .5); width: max-content; margin: 0 auto; }
-  .block { display: flex; flex-direction: column; gap: var(--gap); }
-  .row { display: flex; gap: var(--gap); }
-  .row.fn { margin-bottom: calc(var(--u) * .25); }
-  .key, .gap { height: var(--u); flex: none; }
+  .kbd-scroll { overflow-x: auto; padding: 4px 0; }
+  .kbd { position: relative; margin: 0 auto; }
   .key {
-    position: relative; cursor: pointer; user-select: none;
+    position: absolute; cursor: pointer; user-select: none; padding: 0;
     display: flex; align-items: center; justify-content: center;
     border-radius: 8px; border: 1px solid #2a3040; border-bottom-width: 3px;
     background: linear-gradient(#1f2430, #1a1e28);
@@ -99,8 +95,30 @@
     transition: transform .06s, background .15s, border-color .15s, box-shadow .15s;
   }
   .key.small { font-size: 11px; color: var(--muted); }
+  .key > span:first-child { max-width: calc(100% - 6px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .key:hover { border-color: #3a4256; background: linear-gradient(#252b39, #1e2330); }
   .key:active { transform: translateY(1px); }
+  .key.blank, .key.blank:hover { cursor: default; opacity: .3; background: linear-gradient(#1f2430, #1a1e28); border-color: #2a3040; }
+
+  .tabs { display: flex; gap: 2px; margin-left: auto; padding: 3px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+  .tabs[hidden] { display: none; }
+  .tab {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: 0; border-radius: 7px;
+    background: transparent; color: var(--muted); font-size: 13px; font-weight: 550; cursor: pointer;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.on { background: var(--panel-2); color: var(--text); }
+  .badge { font-size: 10px; font-weight: 700; letter-spacing: .04em; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+  .via-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 14px; padding: 12px 14px;
+    border-radius: 10px; border: 1px dashed var(--line); background: var(--bg); color: var(--muted); font-size: 12px;
+  }
+  .via-bar[hidden] { display: none; }
+  .via-bar .disclaimer { flex-basis: 100%; }
+  .via-bar strong { color: #fbbf24; font-weight: 600; }
+  .via-bar .via-error { color: var(--red); }
+  .via-bar label { display: inline-flex; align-items: center; gap: 7px; color: var(--text); }
+  .via-bar select { padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; }
   .key.paired {
     color: #0d0f14; border-color: color-mix(in srgb, var(--c) 70%, black);
     background: var(--c); font-weight: 650;
@@ -232,12 +250,14 @@
     <div class="card-head">
       <h2>Keyboard</h2>
       <p class="hint" id="hint">Click two keys to pair them. Press keys to see them live.</p>
+      <div class="tabs" id="tabs" hidden></div>
     </div>
     <div class="kbd-scroll"><div class="kbd" id="kbd"></div></div>
     <div class="legend">
       <span><i class="l-down"></i>pressed</span>
       <span><i class="l-sup"></i>held, suppressed by snap tap</span>
     </div>
+    <div class="via-bar" id="via-bar" hidden></div>
   </section>
 
   <div class="grid">
@@ -278,36 +298,44 @@ const COLORS = ["#7c9cff", "#f472b6", "#4ade80", "#fbbf24", "#a78bfa", "#22d3ee"
 const ICON_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const ICON_KBD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>';
 
-// [name, width] rows; null name = gap. Labels come from /api/keys.
-const k = (n, w = 1) => [n, w];
-const g = (w) => [null, w];
-const MAIN = [
-  [k("KEY_ESC"), g(1), k("KEY_F1"), k("KEY_F2"), k("KEY_F3"), k("KEY_F4"), g(.5), k("KEY_F5"), k("KEY_F6"), k("KEY_F7"), k("KEY_F8"), g(.5), k("KEY_F9"), k("KEY_F10"), k("KEY_F11"), k("KEY_F12")],
-  [k("KEY_GRAVE"), k("KEY_1"), k("KEY_2"), k("KEY_3"), k("KEY_4"), k("KEY_5"), k("KEY_6"), k("KEY_7"), k("KEY_8"), k("KEY_9"), k("KEY_0"), k("KEY_MINUS"), k("KEY_EQUAL"), k("KEY_BACKSPACE", 2)],
-  [k("KEY_TAB", 1.5), k("KEY_Q"), k("KEY_W"), k("KEY_E"), k("KEY_R"), k("KEY_T"), k("KEY_Y"), k("KEY_U"), k("KEY_I"), k("KEY_O"), k("KEY_P"), k("KEY_LEFTBRACE"), k("KEY_RIGHTBRACE"), k("KEY_BACKSLASH", 1.5)],
-  [k("KEY_CAPSLOCK", 1.75), k("KEY_A"), k("KEY_S"), k("KEY_D"), k("KEY_F"), k("KEY_G"), k("KEY_H"), k("KEY_J"), k("KEY_K"), k("KEY_L"), k("KEY_SEMICOLON"), k("KEY_APOSTROPHE"), k("KEY_ENTER", 2.25)],
-  [k("KEY_LEFTSHIFT", 2.25), k("KEY_Z"), k("KEY_X"), k("KEY_C"), k("KEY_V"), k("KEY_B"), k("KEY_N"), k("KEY_M"), k("KEY_COMMA"), k("KEY_DOT"), k("KEY_SLASH"), k("KEY_RIGHTSHIFT", 2.75)],
-  [k("KEY_LEFTCTRL", 1.25), k("KEY_LEFTMETA", 1.25), k("KEY_LEFTALT", 1.25), k("KEY_SPACE", 6.25), k("KEY_RIGHTALT", 1.25), k("KEY_RIGHTMETA", 1.25), k("KEY_COMPOSE", 1.25), k("KEY_RIGHTCTRL", 1.25)],
-];
-const NAV = [
-  [k("KEY_SYSRQ"), k("KEY_SCROLLLOCK"), g(1)],
-  [k("KEY_INSERT"), k("KEY_HOME"), k("KEY_PAGEUP")],
-  [k("KEY_DELETE"), k("KEY_END"), k("KEY_PAGEDOWN")],
-  [g(1)],
-  [g(1), k("KEY_UP"), g(1)],
-  [k("KEY_LEFT"), k("KEY_DOWN"), k("KEY_RIGHT")],
-];
+// Standard full-size ANSI board in key units: strings are keys, numbers are gaps,
+// [name, w, h] for wide/tall keys. Labels come from /api/keys.
+function board(rows) {
+  const keys = [];
+  for (const [y, items] of rows) {
+    let x = 0;
+    for (const it of items) {
+      if (typeof it === "number") { x += it; continue; }
+      const [name, w = 1, h = 1] = Array.isArray(it) ? it : [it];
+      keys.push({ name, x, y, w, h });
+      x += w;
+    }
+  }
+  return keys;
+}
+const K = (s) => s.split(" ").map((n) => "KEY_" + n);
+const W = (s, w) => K(s).map((n) => [n, w]);
+const STANDARD = board([
+  [0, ["KEY_ESC", 1, ...K("F1 F2 F3 F4"), .5, ...K("F5 F6 F7 F8"), .5, ...K("F9 F10 F11 F12"), .25, ...K("SYSRQ SCROLLLOCK")]],
+  [1.5, [...K("GRAVE 1 2 3 4 5 6 7 8 9 0 MINUS EQUAL"), ["KEY_BACKSPACE", 2], .25, ...K("INSERT HOME PAGEUP"), .25, ...K("NUMLOCK KPSLASH KPASTERISK KPMINUS")]],
+  [2.5, [["KEY_TAB", 1.5], ...K("Q W E R T Y U I O P LEFTBRACE RIGHTBRACE"), ["KEY_BACKSLASH", 1.5], .25, ...K("DELETE END PAGEDOWN"), .25, ...K("KP7 KP8 KP9"), ["KEY_KPPLUS", 1, 2]]],
+  [3.5, [["KEY_CAPSLOCK", 1.75], ...K("A S D F G H J K L SEMICOLON APOSTROPHE"), ["KEY_ENTER", 2.25], 3.5, ...K("KP4 KP5 KP6")]],
+  [4.5, [["KEY_LEFTSHIFT", 2.25], ...K("Z X C V B N M COMMA DOT SLASH"), ["KEY_RIGHTSHIFT", 2.75], 1.25, "KEY_UP", 1.25, ...K("KP1 KP2 KP3"), ["KEY_KPENTER", 1, 2]]],
+  [5.5, [...W("LEFTCTRL LEFTMETA LEFTALT", 1.25), ["KEY_SPACE", 6.25], ...W("RIGHTALT RIGHTMETA COMPOSE RIGHTCTRL", 1.25), .25, ...K("LEFT DOWN RIGHT"), .25, ["KEY_KP0", 2], "KEY_KPDOT"]],
+]);
 const ARROWS = { KEY_UP: "↑", KEY_DOWN: "↓", KEY_LEFT: "←", KEY_RIGHT: "→" };
+const VIA_DEFS = "https://usevia.app/definitions";
 
 let labels = {};          // KEY_A -> "A"
 let config = null;        // { pairs: [...] }
 let state = null;         // last /api/state
 let selected = null;      // first key of a pair being created
 let killed = false;
-const keyEls = {};
+const keyEls = {};        // key name -> elements (a layout may repeat a key)
+const eachKey = (fn) => { for (const [name, els] of Object.entries(keyEls)) for (const el of els) fn(name, el); };
 
 const $ = (id) => document.getElementById(id);
-const short = (name) => ARROWS[name] || (labels[name] || name.replace("KEY_", "")).replace(/^(L|R)\./, "");
+const short = (name) => ARROWS[name] || (name === "KEY_NUMLOCK" ? "Num" : (labels[name] || name.replace("KEY_", "")).replace(/^(L|R)\./, "").replace(/^Num /, ""));
 
 async function api(method, path, body) {
   const res = await fetch(path, {
@@ -329,37 +357,181 @@ function toast(msg, kind = "error") {
   toastTimer = setTimeout(() => (t.className = "toast"), 3200);
 }
 
-function px(w) {
-  return "calc(var(--u) * " + w + " + var(--gap) * " + (Math.ceil(w) - 1) + ")";
-}
-
-function buildKeyboard() {
+function renderLayout(keys) {
   const root = $("kbd");
   root.textContent = "";
-  for (const rows of [MAIN, NAV]) {
-    const block = document.createElement("div");
-    block.className = "block";
-    rows.forEach((row, i) => {
-      const r = document.createElement("div");
-      r.className = "row" + (i === 0 ? " fn" : "");
-      for (const [name, w] of row) {
-        const el = document.createElement(name ? "button" : "div");
-        el.style.width = px(w);
-        if (!name) { el.className = "gap"; r.append(el); continue; }
-        const text = short(name);
-        el.className = "key" + (text.length > 2 && !ARROWS[name] ? " small" : "");
-        el.title = labels[name] || name;
-        el.dataset.key = name;
-        const span = document.createElement("span");
-        span.textContent = text;
-        el.append(span);
-        el.addEventListener("click", () => onKey(name));
-        keyEls[name] = el;
-        r.append(el);
-      }
-      block.append(r);
+  for (const k in keyEls) delete keyEls[k];
+  const u = (v) => "calc(var(--u) * " + v + ")";
+  const minX = Math.min(...keys.map((k) => k.x)), minY = Math.min(...keys.map((k) => k.y));
+  root.style.width = u(Math.max(...keys.map((k) => k.x + k.w)) - minX);
+  root.style.height = u(Math.max(...keys.map((k) => k.y + k.h)) - minY);
+  for (const k of keys) {
+    const el = document.createElement("button");
+    el.style.left = u(k.x - minX);
+    el.style.top = u(k.y - minY);
+    el.style.width = "calc(var(--u) * " + k.w + " - var(--gap))";
+    el.style.height = "calc(var(--u) * " + k.h + " - var(--gap))";
+    if (k.r) {
+      el.style.transformOrigin = u(k.rx - k.x) + " " + u(k.ry - k.y);
+      el.style.rotate = k.r + "deg";
+    }
+    if (!k.name) {
+      el.className = "key blank";
+      el.disabled = true;
+      el.title = "Not a plain key on layer 0 (layer switch, macro, mod-tap…)";
+      root.append(el);
+      continue;
+    }
+    const text = short(k.name);
+    el.className = "key" + (text.length > 2 && !ARROWS[k.name] ? " small" : "");
+    el.title = labels[k.name] || k.name;
+    el.dataset.key = k.name;
+    const span = document.createElement("span");
+    span.textContent = text;
+    el.append(span);
+    el.addEventListener("click", () => onKey(k.name));
+    (keyEls[k.name] ??= []).push(el);
+    root.append(el);
+  }
+  renderKeys();
+  applyLive({ held: lastLive.held, output: lastLive.output });
+}
+
+// --- layouts: standard board or a QMK/VIA keyboard's own layout ---
+
+let layoutId = null;                                          // shown layout
+let layoutWanted = localStorage.getItem("snaptap.layout") || "standard";
+const viaCache = {};                                          // device id -> Promise<{def, keymap}>
+let viaIndex = null;                                          // Promise<supported_kbs.json>
+let lastTabsJson = "";
+
+const viaDevices = () => (state?.devices || []).filter((d) => d.via);
+
+function renderTabs() {
+  const devs = viaDevices();
+  const json = JSON.stringify([layoutId, devs.map((d) => [d.id, d.name])]);
+  if (json === lastTabsJson) return;
+  lastTabsJson = json;
+  const tabs = $("tabs");
+  tabs.hidden = !devs.length;
+  tabs.textContent = "";
+  const add = (id, text, badge) => {
+    const b = document.createElement("button");
+    b.className = "tab" + (layoutId === id ? " on" : "");
+    b.textContent = text;
+    if (badge) {
+      const s = document.createElement("span");
+      s.className = "badge";
+      s.textContent = badge;
+      b.append(s);
+    }
+    b.addEventListener("click", () => {
+      layoutWanted = id;
+      localStorage.setItem("snaptap.layout", id);
+      showLayout(id);
     });
-    root.append(block);
+    tabs.append(b);
+  };
+  add("standard", "Standard");
+  for (const d of devs) add(d.id, d.name || d.id, "VIA");
+}
+
+// Show the wanted VIA layout while that keyboard is connected, else the standard one.
+function syncLayout() {
+  const target = viaDevices().some((d) => d.id === layoutWanted) ? layoutWanted : "standard";
+  if (target !== layoutId) showLayout(target);
+  renderTabs();
+}
+
+async function loadVia(id) {
+  const [vendor, product] = id.split(":").map((h) => parseInt(h, 16));
+  const vpid = vendor * 65536 + product;   // VIA's vendorProductId
+  viaIndex ??= fetch(VIA_DEFS + "/supported_kbs.json").then((r) => {
+    if (!r.ok) throw new Error("VIA database: HTTP " + r.status);
+    return r.json();
+  });
+  const index = await viaIndex.catch((e) => { viaIndex = null; throw e; });
+  const version = ["v3", "v2"].find((v) => index.vendorProductIds[v]?.includes(vpid));
+  if (!version) throw new Error("This keyboard (" + id + ") is not in the VIA keyboard database.");
+  const res = await fetch(VIA_DEFS + "/" + version + "/" + vpid + ".json");
+  if (!res.ok) throw new Error("VIA definition: HTTP " + res.status);
+  const def = await res.json();
+  const { rows, cols } = def.matrix;
+  const { keys } = await api("GET", "/api/via/keymap?id=" + id + "&rows=" + rows + "&cols=" + cols);
+  return { def, keymap: keys };
+}
+
+function viaChoices(id) {
+  try { return JSON.parse(localStorage.getItem("snaptap.via." + id)) || {}; } catch { return {}; }
+}
+
+// Base keys plus the chosen variant of each layout option; decals and encoders skipped.
+function viaKeys(v, choices) {
+  let keys = v.def.layouts.keys;
+  for (const [opt, byChoice] of Object.entries(v.def.layouts.optionKeys || {})) {
+    keys = keys.concat(byChoice[choices[opt] ?? 0] || []);
+  }
+  return keys
+    .filter((k) => !k.d && k.ei === undefined)
+    .map((k) => ({ name: v.keymap[k.row]?.[k.col] ?? null, x: k.x, y: k.y, w: k.w, h: k.h, r: k.r, rx: k.rx, ry: k.ry }));
+}
+
+function renderViaBar(id, v, err) {
+  const bar = $("via-bar");
+  bar.hidden = id === "standard";
+  if (bar.hidden) return;
+  bar.textContent = "";
+  const note = document.createElement("div");
+  note.className = "disclaimer";
+  note.innerHTML = "<strong>Experimental:</strong> layout from the VIA keyboard database (usevia.app), keys read from layer 0 of the keyboard's VIA firmware. Not tested on a real VIA keyboard. Loading it sends this keyboard's USB ID to usevia.app.";
+  bar.append(note);
+  if (err || !v) {
+    const msg = document.createElement("div");
+    msg.className = err ? "via-error" : "";
+    msg.textContent = err ? err + " Showing the standard layout." : "Loading layout…";
+    bar.append(msg);
+    return;
+  }
+  const choices = viaChoices(id);
+  const choose = (opt, choice) => {
+    choices[opt] = choice;
+    localStorage.setItem("snaptap.via." + id, JSON.stringify(choices));
+    renderLayout(viaKeys(v, choices));
+  };
+  (v.def.layouts.labels || []).forEach((label, opt) => {
+    const wrap = document.createElement("label");
+    if (typeof label === "string") {
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = (choices[opt] ?? 0) === 1;
+      cb.addEventListener("change", () => choose(opt, cb.checked ? 1 : 0));
+      wrap.append(cb, label);
+    } else {
+      const sel = document.createElement("select");
+      label.slice(1).forEach((c, i) => sel.add(new Option(c, i)));
+      sel.value = choices[opt] ?? 0;
+      sel.addEventListener("change", () => choose(opt, Number(sel.value)));
+      wrap.append(label[0], sel);
+    }
+    bar.append(wrap);
+  });
+}
+
+async function showLayout(id) {
+  layoutId = id;
+  renderTabs();
+  renderViaBar(id);
+  if (id === "standard") { renderLayout(STANDARD); return; }
+  try {
+    const v = await (viaCache[id] ??= loadVia(id));
+    if (layoutId !== id) return;
+    renderViaBar(id, v);
+    renderLayout(viaKeys(v, viaChoices(id)));
+  } catch (e) {
+    delete viaCache[id];
+    if (layoutId !== id) return;
+    renderViaBar(id, null, e.message);
+    renderLayout(STANDARD);
   }
 }
 
@@ -369,7 +541,7 @@ function pairOf(name) {
 }
 
 function renderKeys() {
-  for (const [name, el] of Object.entries(keyEls)) {
+  eachKey((name, el) => {
     const i = pairOf(name);
     el.classList.toggle("paired", i >= 0);
     el.classList.toggle("selected", selected === name);
@@ -384,7 +556,7 @@ function renderKeys() {
     } else {
       el.style.removeProperty("--c");
     }
-  }
+  });
   $("hint").textContent = selected
     ? "Now click the opposing key for " + short(selected) + ". Esc to cancel."
     : "Click two keys to pair them. Press keys to see them live.";
@@ -505,6 +677,7 @@ function applyState(s) {
     renderKeys();
   }
   renderDevices();
+  syncLayout();
   renderStatus();
 }
 
@@ -523,7 +696,7 @@ async function save(next) {
 
 function flash(i) {
   const p = config.pairs[i];
-  const els = [keyEls[p.a], keyEls[p.b], $("pairs").querySelector('[data-index="' + i + '"]')];
+  const els = [...(keyEls[p.a] || []), ...(keyEls[p.b] || []), $("pairs").querySelector('[data-index="' + i + '"]')];
   els.forEach((el) => el?.classList.add("flash"));
   setTimeout(() => els.forEach((el) => el?.classList.remove("flash")), 900);
 }
@@ -586,12 +759,14 @@ function flashDevice(id) {
   flashTimers[id] = setTimeout(() => li.classList.remove("active"), 600);
 }
 
+let lastLive = { held: [], output: [] };
 function applyLive(l) {
+  lastLive = l;
   const held = new Set(l.held), out = new Set(l.output);
-  for (const [name, el] of Object.entries(keyEls)) {
+  eachKey((name, el) => {
     el.classList.toggle("down", out.has(name));
     el.classList.toggle("suppressed", held.has(name) && !out.has(name));
-  }
+  });
   const dev = l.source && state?.devices.find((d) => d.nodes.includes(l.source));
   if (dev) {
     lastKey[dev.id] = l.key ? short(l.key) : "key";
@@ -622,7 +797,8 @@ async function init() {
   } catch (e) {
     toast("Cannot reach snaptap: " + e.message);
   }
-  buildKeyboard();
+  renderLayout(STANDARD);
+  layoutId = "standard";
   await refresh();
   startLive();
   setInterval(refresh, 1000);
