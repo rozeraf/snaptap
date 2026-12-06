@@ -642,7 +642,8 @@ mod imp {
                     if down {
                         st.type_hook.push((t, scan));
                     }
-                    if !down && scan == SC_ENTER {
+                    // The Enter that started the test may still be released here.
+                    if !down && scan == SC_ENTER && !st.type_hook.is_empty() {
                         st.step_count = 1;
                     }
                 }
