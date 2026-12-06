@@ -1,7 +1,8 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::process::ExitCode;
 use std::sync::OnceLock;
-use std::{mem, ptr};
+use std::time::Duration;
+use std::{mem, ptr, thread};
 
 use crate::core::{Ev, SnapTap};
 
@@ -122,28 +123,47 @@ pub fn run() -> ExitCode {
         }
     };
 
-    // SAFETY: all calls below go to interception.dll with a valid context.
+    if !hidden {
+        println!("Snap Tap active. Ctrl+C to stop.");
+    }
+
+    // The driver context can disappear after sleep, device reconnects or a
+    // driver reset. Recreate it instead of exiting.
+    loop {
+        // SAFETY: all calls go to interception.dll with a valid context.
+        unsafe {
+            let ctx = (api.create)();
+            if ctx.is_null() {
+                if !hidden {
+                    eprintln!(
+                        "Context failed (is the Interception driver installed?); retrying in 2 s."
+                    );
+                }
+                thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+            (api.set_filter)(ctx, is_kbd, FILTER_KEY_ALL);
+            run_context(api, ctx);
+            (api.destroy)(ctx);
+        }
+    }
+}
+
+/// Forwards strokes until the context stops delivering them.
+///
+/// # Safety
+/// `ctx` must be a valid Interception context created by `api`.
+unsafe fn run_context(api: &Api, ctx: Context) {
+    let mut tap = SnapTap::new(&[
+        ((sc::A, false), (sc::D, false)),
+        ((sc::W, false), (sc::S, false)),
+        ((sc::LEFT, true), (sc::RIGHT, true)),
+        ((sc::UP, true), (sc::DOWN, true)),
+    ]);
+
+    let mut stroke = Stroke { raw: [0; 32] };
+    // SAFETY: guaranteed by the caller.
     unsafe {
-        let ctx = (api.create)();
-        if ctx.is_null() {
-            eprintln!("Context failed. Install Interception driver and reboot.");
-            return ExitCode::FAILURE;
-        }
-
-        (api.set_filter)(ctx, is_kbd, FILTER_KEY_ALL);
-
-        let mut tap = SnapTap::new(&[
-            ((sc::A, false), (sc::D, false)),
-            ((sc::W, false), (sc::S, false)),
-            ((sc::LEFT, true), (sc::RIGHT, true)),
-            ((sc::UP, true), (sc::DOWN, true)),
-        ]);
-
-        if !hidden {
-            println!("Snap Tap active. Ctrl+C to stop.");
-        }
-
-        let mut stroke = Stroke { raw: [0; 32] };
         loop {
             let dev = (api.wait)(ctx);
             if (api.receive)(ctx, dev, &mut stroke, 1) <= 0 {
@@ -180,8 +200,5 @@ pub fn run() -> ExitCode {
                 (api.send)(ctx, dev, &s, 1);
             }
         }
-
-        (api.destroy)(ctx);
     }
-    ExitCode::SUCCESS
 }
