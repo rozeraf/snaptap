@@ -8,6 +8,8 @@ mod keys;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+mod via;
+#[cfg(target_os = "linux")]
 mod web;
 #[cfg(windows)]
 mod windows;

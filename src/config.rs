@@ -11,7 +11,7 @@ const MAX_PAIRS: usize = 32;
 const MAX_LABEL: usize = 80;
 const MAX_IGNORE: usize = 32;
 
-fn is_device_id(id: &str) -> bool {
+pub fn is_device_id(id: &str) -> bool {
     id.split_once(':').is_some_and(|(v, p)| {
         [v, p]
             .iter()

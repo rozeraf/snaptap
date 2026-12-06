@@ -8,8 +8,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tiny_http::{Header, Method, Request, Response, Server};
 
-use crate::config::Config;
-use crate::keys;
+use crate::config::{self, Config};
+use crate::{keys, via};
 
 pub const ADDR: &str = "127.0.0.1:7878";
 const MAX_BODY: u64 = 64 * 1024;
@@ -28,6 +28,8 @@ pub struct DeviceInfo {
     pub name: String,
     pub nodes: Vec<String>,
     pub grabbed: bool,
+    /// Has a QMK/VIA raw HID interface, so its keymap can be read.
+    pub via: bool,
 }
 
 /// State shared between the input loop and the web server.
@@ -222,7 +224,8 @@ fn handle(req: &mut Request, shared: &Shared, config_path: &Path, hosts: &[Strin
         return Outcome::Respond(error(403, "cross-origin request rejected"));
     }
 
-    let url = req.url().split('?').next().unwrap_or_default().to_owned();
+    let (url, query) = req.url().split_once('?').unwrap_or((req.url(), ""));
+    let (url, query) = (url.to_owned(), query.to_owned());
     Outcome::Respond(match (method, url.as_str()) {
         (Method::Get, "/") => {
             let mut r = respond(200, "text/html; charset=utf-8", INDEX);
@@ -240,6 +243,7 @@ fn handle(req: &mut Request, shared: &Shared, config_path: &Path, hosts: &[Strin
                 .collect();
             json_resp(200, &Value::from(keys))
         }
+        (Method::Get, "/api/via/keymap") => via_keymap(&query),
         (Method::Put, "/api/config") => put_config(req, shared, config_path),
         (Method::Post, "/api/enable") => set_enabled(shared, true),
         (Method::Post, "/api/disable") => set_enabled(shared, false),
@@ -248,6 +252,31 @@ fn handle(req: &mut Request, shared: &Shared, config_path: &Path, hosts: &[Strin
         }
         _ => error(404, "not found"),
     })
+}
+
+/// `id=vendor:product&rows=N&cols=M` -> layer 0 key names by matrix position.
+fn via_keymap(query: &str) -> Resp {
+    let param = |name: &str| {
+        query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix(name)?.strip_prefix('='))
+    };
+    let size = |name| {
+        param(name)
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|n| (1..=via::MAX_MATRIX).contains(n))
+    };
+    let (Some(id), Some(rows), Some(cols)) = (param("id"), size("rows"), size("cols")) else {
+        return error(400, "expected id=vendor:product&rows=N&cols=M (1..=32)");
+    };
+    if !config::is_device_id(id) {
+        return error(400, "invalid device id");
+    }
+    match via::read_keymap(id, rows, cols) {
+        Ok(keys) => json_resp(200, &json!({ "keys": keys })),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => error(404, &e.to_string()),
+        Err(e) => error(502, &format!("reading the keymap failed: {e}")),
+    }
 }
 
 fn set_enabled(shared: &Shared, enabled: bool) -> Resp {
@@ -391,6 +420,48 @@ mod tests {
         assert_eq!(Config::load(&f.path), s.config);
         drop(s);
         fs::remove_file(&f.path).unwrap();
+    }
+
+    #[test]
+    fn via_keymap_validates_query() {
+        let f = start("via");
+        assert_eq!(request(&f, "GET", "/api/via/keymap", None, "", "").0, 400);
+        assert_eq!(
+            request(
+                &f,
+                "GET",
+                "/api/via/keymap?id=nope&rows=5&cols=15",
+                None,
+                "",
+                ""
+            )
+            .0,
+            400
+        );
+        assert_eq!(
+            request(
+                &f,
+                "GET",
+                "/api/via/keymap?id=0000:0000&rows=99&cols=15",
+                None,
+                "",
+                ""
+            )
+            .0,
+            400
+        );
+        assert_eq!(
+            request(
+                &f,
+                "GET",
+                "/api/via/keymap?id=0000:0000&rows=5&cols=15",
+                None,
+                "",
+                ""
+            )
+            .0,
+            404
+        );
     }
 
     #[test]

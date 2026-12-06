@@ -12,8 +12,8 @@ use std::{mem, ptr, slice, thread};
 
 use crate::config::{self, Config};
 use crate::core::{Ev, SnapTap};
-use crate::keys;
 use crate::web::{self, DeviceInfo, Shared};
+use crate::{keys, via};
 
 const EV_SYN: u16 = 0x00;
 const EV_KEY: u16 = 0x01;
@@ -396,6 +396,7 @@ impl Daemon {
                     name: node.name.clone(),
                     nodes: vec![path],
                     grabbed,
+                    via: via::find(&node.id).is_some(),
                 }),
             }
         }
