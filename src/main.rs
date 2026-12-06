@@ -1,3 +1,6 @@
+// No console window when started from Explorer or the scheduled task.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod config;
 mod core;
 mod keys;
@@ -33,5 +36,5 @@ fn main() -> std::process::ExitCode {
         }
     };
     #[cfg(windows)]
-    return windows::run();
+    return windows::main();
 }

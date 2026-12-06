@@ -5,11 +5,13 @@ mod ffi;
 #[cfg(windows)]
 mod hook;
 #[cfg(windows)]
+mod install;
+#[cfg(windows)]
 mod raw;
 pub mod scancode;
 
 #[cfg(windows)]
-pub use hook::run;
+pub use install::main;
 
 /// "vendor:product" from a device path like `\\?\HID#VID_1CA6&PID_0529&MI_00#...`.
 pub fn device_id(path: &str) -> Option<String> {

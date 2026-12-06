@@ -1,0 +1,518 @@
+//! Commands and the self-installing exe.
+//!
+//! Double-clicking the downloaded exe offers to install it: copy to Program Files,
+//! a scheduled task that starts it at logon with the highest available rights
+//! (so the hook also sees elevated windows), a Start menu shortcut and an entry in
+//! "Installed apps". Without a console, output goes to a log file next to the config.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::net::TcpStream;
+use std::os::windows::io::IntoRawHandle;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use std::{env, io, mem, ptr, thread};
+
+use super::ffi::*;
+use super::hook;
+use crate::{config, web};
+
+const USAGE: &str = "usage: snaptap [install | uninstall | open | run]
+
+  (no command)  installed: open the web UI; otherwise offer to install
+  install       install to Program Files and start at logon (asks for admin rights)
+  uninstall     stop and remove snaptap, keep the config
+  open          start snaptap if needed and open the web UI
+  run           run in the foreground (web UI on http://127.0.0.1:7878)";
+
+const TASK: &str = "snaptap";
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\snaptap";
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const LOG_MAX: u64 = 1 << 20;
+
+/// Whether we print to a terminal; otherwise errors go to message boxes.
+static CONSOLE: AtomicBool = AtomicBool::new(false);
+
+pub fn main() -> ExitCode {
+    // SAFETY: plain call; fails when not started from a terminal.
+    CONSOLE.store(
+        unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0,
+        Ordering::Relaxed,
+    );
+    let args: Vec<String> = env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        None if is_installed() => open(),
+        None if console() => return daemon(false),
+        None => match ask("Install snaptap?\n\n\
+             Yes: install it for this PC and start it with Windows (asks for admin rights).\n\
+             No: just run it now, until you sign out or stop it in the web UI.")
+        {
+            IDYES => install(None),
+            IDNO => return daemon(true),
+            _ => Ok(()),
+        },
+        Some("run") => return daemon(false),
+        Some("install") => install(args.get(1).cloned()),
+        Some("uninstall") => uninstall(),
+        Some("open") => open(),
+        Some("-h" | "--help") => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        Some(_) => Err(USAGE.to_owned()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            report(&e, true);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn console() -> bool {
+    CONSOLE.load(Ordering::Relaxed)
+}
+
+fn daemon(interactive: bool) -> ExitCode {
+    if !console() {
+        log_to_file();
+    }
+    hook::run(interactive)
+}
+
+/// Sends stdout and stderr to %ProgramData%\snaptap\snaptap.log.
+fn log_to_file() {
+    let path = config::path().with_file_name("snaptap.log");
+    if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    if fs::metadata(&path).is_ok_and(|m| m.len() > LOG_MAX) {
+        let _ = fs::rename(&path, path.with_extension("log.old"));
+    }
+    if let Ok(f) = OpenOptions::new().create(true).append(true).open(&path) {
+        let h = f.into_raw_handle() as Handle;
+        // SAFETY: h stays open for the life of the process; std reads the handles on each write.
+        unsafe {
+            SetStdHandle(STD_OUTPUT_HANDLE, h);
+            SetStdHandle(STD_ERROR_HANDLE, h);
+        }
+    }
+}
+
+fn report(msg: &str, error: bool) {
+    if console() {
+        if error {
+            eprintln!("{msg}");
+        } else {
+            println!("{msg}");
+        }
+        return;
+    }
+    let icon = if error {
+        MB_ICONERROR
+    } else {
+        MB_ICONINFORMATION
+    };
+    let (text, caption) = (wide(msg), wide("snaptap"));
+    // SAFETY: both strings outlive the call.
+    unsafe { MessageBoxW(0, text.as_ptr(), caption.as_ptr(), icon) };
+}
+
+fn ask(msg: &str) -> i32 {
+    let (text, caption) = (wide(msg), wide("snaptap"));
+    // SAFETY: both strings outlive the call.
+    unsafe {
+        MessageBoxW(
+            0,
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_YESNOCANCEL | MB_ICONQUESTION,
+        )
+    }
+}
+
+fn install_dir() -> PathBuf {
+    let base = env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into());
+    Path::new(&base).join("snaptap")
+}
+
+fn installed_exe() -> PathBuf {
+    install_dir().join("snaptap.exe")
+}
+
+fn current_exe() -> Result<PathBuf, String> {
+    env::current_exe().map_err(|e| format!("Cannot find snaptap.exe itself: {e}"))
+}
+
+fn is_installed() -> bool {
+    env::current_exe().is_ok_and(|p| same_path(&p, &installed_exe()))
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+}
+
+fn port_open() -> bool {
+    TcpStream::connect(web::ADDR).is_ok()
+}
+
+fn wait_for(want_open: bool, timeout: Duration) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        if port_open() == want_open {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+/// Runs a console program without flashing a window.
+fn run_hidden(program: &str, args: &[&str]) -> Result<(), String> {
+    let out = Command::new(program)
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("{program}: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let msg = String::from_utf8_lossy(if out.stderr.is_empty() {
+        &out.stdout
+    } else {
+        &out.stderr
+    });
+    Err(format!(
+        "{program} {}: {}",
+        args.first().unwrap_or(&""),
+        msg.trim()
+    ))
+}
+
+pub fn open_ui() {
+    let url = web::url();
+    println!("Web UI: {url}");
+    let (verb, file) = (wide("open"), wide(&url));
+    // SAFETY: both strings outlive the call.
+    unsafe {
+        ShellExecuteW(
+            0,
+            verb.as_ptr(),
+            file.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+}
+
+fn open() -> Result<(), String> {
+    // The task starts it with the right privileges and without a UAC prompt.
+    if !port_open() && run_hidden("schtasks", &["/Run", "/TN", TASK]).is_ok() {
+        wait_for(true, Duration::from_secs(10));
+    }
+    open_ui();
+    Ok(())
+}
+
+fn is_admin() -> bool {
+    // SAFETY: plain call.
+    unsafe { IsUserAnAdmin() != 0 }
+}
+
+/// Runs this exe elevated with the given arguments and waits for it. None: UAC was declined.
+fn run_elevated(params: &str) -> Result<Option<u32>, String> {
+    let exe = wide(&current_exe()?.to_string_lossy());
+    let (verb, params) = (wide("runas"), wide(params));
+    // SAFETY: SHELLEXECUTEINFOW is plain data; zero is a valid "unset" for every field.
+    let mut info: ShellExecuteInfo = unsafe { mem::zeroed() };
+    info.size = mem::size_of::<ShellExecuteInfo>() as u32;
+    info.mask = SEE_MASK_NOCLOSEPROCESS;
+    info.verb = verb.as_ptr();
+    info.file = exe.as_ptr();
+    info.params = params.as_ptr();
+    info.show = SW_SHOWNORMAL;
+    // SAFETY: info and the strings it points to outlive the call.
+    if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        return Ok(None);
+    }
+    let mut code = 1;
+    // SAFETY: process is a handle we own.
+    unsafe {
+        WaitForSingleObject(info.process, INFINITE);
+        GetExitCodeProcess(info.process, &mut code);
+        CloseHandle(info.process);
+    }
+    Ok(Some(code))
+}
+
+/// The account that double-clicked, passed on through UAC, which may switch to an admin account.
+fn current_user() -> String {
+    let user = env::var("USERNAME").unwrap_or_default();
+    match env::var("USERDOMAIN") {
+        Ok(d) if !d.is_empty() => format!(r"{d}\{user}"),
+        _ => user,
+    }
+}
+
+/// Ends a running snaptap so its exe can be replaced or removed.
+fn stop_running() {
+    let _ = run_hidden("schtasks", &["/End", "/TN", TASK]);
+    if port_open()
+        && let Ok(mut s) = TcpStream::connect(web::ADDR)
+    {
+        let _ = write!(
+            s,
+            "POST /api/kill HTTP/1.1\r\nHost: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            web::ADDR
+        );
+    }
+    wait_for(false, Duration::from_secs(5));
+}
+
+fn install(user: Option<String>) -> Result<(), String> {
+    if !is_admin() {
+        let params = format!("install \"{}\"", current_user());
+        return match run_elevated(&params)? {
+            None => Err("Not installed: snaptap needs admin rights to install.".to_owned()),
+            Some(0) => {
+                wait_for(true, Duration::from_secs(10));
+                open_ui();
+                Ok(())
+            }
+            // The elevated process has reported the error itself.
+            Some(_) => Ok(()),
+        };
+    }
+    let from_parent = user.is_some();
+    let user = user.unwrap_or_else(current_user);
+    let src = current_exe()?;
+    let exe = installed_exe();
+    stop_running();
+    if !same_path(&src, &exe) {
+        copy_exe(&src, &exe)?;
+    }
+    create_task(&exe, &user)?;
+    create_shortcut(&exe)?;
+    write_uninstall_entry(&exe).map_err(|e| format!("Cannot register in Installed apps: {e}"))?;
+    run_hidden("schtasks", &["/Run", "/TN", TASK])?;
+    println!("Installed to {}", exe.display());
+    // An elevated child gets the user from its parent, which opens the UI itself:
+    // a browser started from here would run as admin.
+    if !from_parent {
+        wait_for(true, Duration::from_secs(10));
+        open_ui();
+    }
+    Ok(())
+}
+
+fn copy_exe(src: &Path, exe: &Path) -> Result<(), String> {
+    let err = |e: io::Error| format!("Cannot copy snaptap to {}: {e}", exe.display());
+    fs::create_dir_all(install_dir()).map_err(err)?;
+    let tmp = exe.with_extension("exe.new");
+    fs::copy(src, &tmp).map_err(err)?;
+    // The old process may take a moment to exit and release its exe.
+    let start = Instant::now();
+    loop {
+        match fs::rename(&tmp, exe) {
+            Ok(()) => return Ok(()),
+            Err(_) if start.elapsed() < Duration::from_secs(5) => {
+                thread::sleep(Duration::from_millis(200))
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                return Err(err(e));
+            }
+        }
+    }
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn task_xml(exe: &Path, user: &str) -> String {
+    let (exe, user) = (xml_escape(&exe.to_string_lossy()), xml_escape(user));
+    // Settings that schtasks flags can't change: no 72 h time limit, keep running on
+    // battery, normal priority (tasks default to below normal), one instance.
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>snaptap: snap tap for keyboards</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId></LogonTrigger></Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{user}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>4</Priority>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>"{exe}"</Command><Arguments>run</Arguments></Exec></Actions>
+</Task>
+"#
+    )
+}
+
+fn create_task(exe: &Path, user: &str) -> Result<(), String> {
+    let path = env::temp_dir().join("snaptap-task.xml");
+    // schtasks wants the XML in UTF-16 when it says so.
+    let bytes: Vec<u8> = [0xFEFFu16]
+        .into_iter()
+        .chain(task_xml(exe, user).encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    File::create(&path)
+        .and_then(|mut f| f.write_all(&bytes))
+        .map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    let result = run_hidden(
+        "schtasks",
+        &[
+            "/Create",
+            "/TN",
+            TASK,
+            "/XML",
+            &path.to_string_lossy(),
+            "/F",
+        ],
+    );
+    let _ = fs::remove_file(&path);
+    result
+}
+
+fn shortcut_path() -> PathBuf {
+    let base = env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into());
+    Path::new(&base).join(r"Microsoft\Windows\Start Menu\Programs\snaptap.lnk")
+}
+
+fn ps_quote(s: &Path) -> String {
+    format!("'{}'", s.to_string_lossy().replace('\'', "''"))
+}
+
+fn create_shortcut(exe: &Path) -> Result<(), String> {
+    let script = format!(
+        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut({}); \
+         $s.TargetPath = {}; $s.Arguments = 'open'; $s.Description = 'snaptap settings'; $s.Save()",
+        ps_quote(&shortcut_path()),
+        ps_quote(exe)
+    );
+    run_hidden(
+        "powershell",
+        &["-NoProfile", "-NonInteractive", "-Command", &script],
+    )
+}
+
+fn reg_set(key: Handle, name: &str, kind: u32, data: &[u8]) -> io::Result<()> {
+    let name = wide(name);
+    // SAFETY: key is open; data is valid for its length.
+    let rc = unsafe {
+        RegSetValueExW(
+            key,
+            name.as_ptr(),
+            0,
+            kind,
+            data.as_ptr(),
+            data.len() as u32,
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(rc as i32))
+    }
+}
+
+fn reg_str(key: Handle, name: &str, value: &str) -> io::Result<()> {
+    let bytes: Vec<u8> = wide(value).into_iter().flat_map(u16::to_le_bytes).collect();
+    reg_set(key, name, REG_SZ, &bytes)
+}
+
+fn write_uninstall_entry(exe: &Path) -> io::Result<()> {
+    let subkey = wide(UNINSTALL_KEY);
+    let mut key: Handle = 0;
+    // SAFETY: out-pointers are valid; the key is closed below.
+    let rc = unsafe {
+        RegCreateKeyExW(
+            HKEY_LOCAL_MACHINE,
+            subkey.as_ptr(),
+            0,
+            ptr::null(),
+            0,
+            KEY_WRITE | KEY_WOW64_64KEY,
+            ptr::null(),
+            &mut key,
+            ptr::null_mut(),
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::from_raw_os_error(rc as i32));
+    }
+    let exe_s = exe.to_string_lossy();
+    let result = (|| {
+        reg_str(key, "DisplayName", "snaptap")?;
+        reg_str(key, "DisplayVersion", env!("CARGO_PKG_VERSION"))?;
+        reg_str(key, "DisplayIcon", &exe_s)?;
+        reg_str(key, "InstallLocation", &install_dir().to_string_lossy())?;
+        reg_str(key, "UninstallString", &format!("\"{exe_s}\" uninstall"))?;
+        reg_set(key, "NoModify", REG_DWORD, &1u32.to_le_bytes())?;
+        reg_set(key, "NoRepair", REG_DWORD, &1u32.to_le_bytes())
+    })();
+    // SAFETY: key was opened above.
+    unsafe { RegCloseKey(key) };
+    result
+}
+
+fn uninstall() -> Result<(), String> {
+    if !is_admin() {
+        return match run_elevated("uninstall")? {
+            None => Err("Not removed: snaptap needs admin rights to uninstall.".to_owned()),
+            Some(_) => Ok(()),
+        };
+    }
+    stop_running();
+    let _ = run_hidden("schtasks", &["/Delete", "/TN", TASK, "/F"]);
+    let _ = fs::remove_file(shortcut_path());
+    let subkey = wide(UNINSTALL_KEY);
+    // SAFETY: plain call with a valid string.
+    unsafe { RegDeleteKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), KEY_WOW64_64KEY, 0) };
+
+    let exe = installed_exe();
+    let dir = install_dir();
+    if is_installed() {
+        // A running exe can't delete itself: let cmd do it once this process has exited.
+        let _ = Command::new("cmd")
+            .raw_arg(format!(
+                "/c ping -n 3 127.0.0.1 >nul & del /f /q \"{}\" & rmdir \"{}\"",
+                exe.display(),
+                dir.display()
+            ))
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    } else {
+        let _ = fs::remove_file(&exe);
+        let _ = fs::remove_dir(&dir);
+    }
+    report(
+        &format!(
+            "snaptap is removed. Its settings stay in {}.",
+            config::path()
+                .parent()
+                .map_or_else(String::new, |p| p.display().to_string())
+        ),
+        false,
+    );
+    Ok(())
+}

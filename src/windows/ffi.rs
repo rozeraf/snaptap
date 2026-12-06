@@ -196,6 +196,10 @@ unsafe extern "system" {
 unsafe extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> Handle;
     pub fn GetCurrentThreadId() -> u32;
+    pub fn AttachConsole(pid: u32) -> i32;
+    pub fn SetStdHandle(which: u32, h: Handle) -> i32;
+    pub fn WaitForSingleObject(h: Handle, ms: u32) -> u32;
+    pub fn GetExitCodeProcess(h: Handle, code: *mut u32) -> i32;
     pub fn CreateFileW(
         name: *const u16,
         access: u32,
@@ -206,6 +210,88 @@ unsafe extern "system" {
         template: Handle,
     ) -> Handle;
     pub fn CloseHandle(h: Handle) -> i32;
+}
+
+/// SHELLEXECUTEINFOW
+#[repr(C)]
+pub struct ShellExecuteInfo {
+    pub size: u32,
+    pub mask: u32,
+    pub hwnd: Handle,
+    pub verb: *const u16,
+    pub file: *const u16,
+    pub params: *const u16,
+    pub dir: *const u16,
+    pub show: i32,
+    pub inst_app: Handle,
+    pub id_list: *mut c_void,
+    pub class: *const u16,
+    pub hkey_class: Handle,
+    pub hot_key: u32,
+    pub icon: Handle,
+    pub process: Handle,
+}
+
+pub const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+pub const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+pub const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+pub const INFINITE: u32 = u32::MAX;
+pub const SEE_MASK_NOCLOSEPROCESS: u32 = 0x40;
+pub const SW_SHOWNORMAL: i32 = 1;
+pub const MB_YESNOCANCEL: u32 = 0x3;
+pub const MB_ICONERROR: u32 = 0x10;
+pub const MB_ICONQUESTION: u32 = 0x20;
+pub const MB_ICONINFORMATION: u32 = 0x40;
+pub const IDYES: i32 = 6;
+pub const IDNO: i32 = 7;
+pub const HKEY_LOCAL_MACHINE: Handle = 0x8000_0002u32 as i32 as Handle;
+pub const KEY_WRITE: u32 = 0x2_0006;
+pub const KEY_WOW64_64KEY: u32 = 0x100;
+pub const REG_SZ: u32 = 1;
+pub const REG_DWORD: u32 = 4;
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    pub fn MessageBoxW(hwnd: Handle, text: *const u16, caption: *const u16, kind: u32) -> i32;
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    pub fn ShellExecuteW(
+        hwnd: Handle,
+        verb: *const u16,
+        file: *const u16,
+        params: *const u16,
+        dir: *const u16,
+        show: i32,
+    ) -> Handle;
+    pub fn ShellExecuteExW(info: *mut ShellExecuteInfo) -> i32;
+    pub fn IsUserAnAdmin() -> i32;
+}
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    pub fn RegCreateKeyExW(
+        key: Handle,
+        subkey: *const u16,
+        reserved: u32,
+        class: *const u16,
+        options: u32,
+        access: u32,
+        security: *const c_void,
+        result: *mut Handle,
+        disposition: *mut u32,
+    ) -> u32;
+    pub fn RegSetValueExW(
+        key: Handle,
+        name: *const u16,
+        reserved: u32,
+        kind: u32,
+        data: *const u8,
+        len: u32,
+    ) -> u32;
+    pub fn RegCloseKey(key: Handle) -> u32;
+    pub fn RegDeleteKeyExW(key: Handle, subkey: *const u16, access: u32, reserved: u32) -> u32;
 }
 
 #[link(name = "hid")]

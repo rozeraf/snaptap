@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use std::{io, mem, ptr};
 
 use super::ffi::*;
+use super::install::open_ui;
 use super::raw;
 use super::scancode::{self, Decision, Filter};
 use crate::config::{self, Config};
@@ -282,15 +283,24 @@ fn message_window(instance: Handle) -> io::Result<Handle> {
     }
 }
 
-pub fn run() -> ExitCode {
+/// `interactive`: started by the user, so open the web UI.
+pub fn run(interactive: bool) -> ExitCode {
     let config_path = config::path();
     let shared = Arc::new(Shared::new(Config::load(&config_path)));
     // A second instance would install a second hook; the port tells us one is running.
     if !web::spawn(shared.clone(), config_path) {
         eprintln!("snaptap seems to be running already: {}", web::url());
+        if interactive {
+            open_ui();
+            return ExitCode::SUCCESS;
+        }
         return ExitCode::FAILURE;
     }
-    println!("Web UI: {}", web::url());
+    if interactive {
+        open_ui();
+    } else {
+        println!("Web UI: {}", web::url());
+    }
 
     // SAFETY: plain Win32 calls on this thread.
     let (instance, thread) = unsafe { (GetModuleHandleW(ptr::null()), GetCurrentThreadId()) };
