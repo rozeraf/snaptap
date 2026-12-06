@@ -337,7 +337,7 @@
     <section class="card">
       <div class="card-head"><h2>Devices</h2><p class="hint">Press a key to see which device sends it.</p></div>
       <ul class="devices" id="devices"></ul>
-      <p class="card-foot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Turning snap tap off for a device never blocks it: its keys just pass through as is.</p>
+      <p class="card-foot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span id="devices-foot-text">Turning snap tap off for a device never blocks it: its keys just pass through as is.</span></p>
     </section>
   </div>
 </div>
@@ -865,11 +865,15 @@ function rename(id, name) {
 
 function renderDevices() {
   if (renaming) return;
-  const json = JSON.stringify([state.enabled, state.devices, config?.names]);
+  const json = JSON.stringify([state.enabled, state.per_device, state.devices, config?.names]);
   if (json === lastDevicesJson) return;
   lastDevicesJson = json;
   const list = $("devices");
   list.textContent = "";
+  // Windows can't apply snap tap per device: no switches there.
+  $("devices-foot-text").textContent = state.per_device
+    ? "Turning snap tap off for a device never blocks it: its keys just pass through as is."
+    : "Snap tap applies to all keyboards at once on this system.";
   if (!state.devices.length) {
     const li = document.createElement("li");
     li.className = "empty";
@@ -926,7 +930,8 @@ function renderDevices() {
     sw.title = d.grabbed ? "Turn off: the device keeps working, without snap tap" : "Turn on: apply snap tap to this device";
     sw.addEventListener("click", () => setGrab(d.id, !d.grabbed));
     apply.append("Snap tap", sw);
-    li.append(icon, text, key, apply);
+    li.append(icon, text, key);
+    if (state.per_device) li.append(apply);
     list.append(li);
   }
 }
