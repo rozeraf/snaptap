@@ -108,6 +108,19 @@
   .key.paired .partner {
     position: absolute; right: 4px; bottom: 1px; font-size: 9px; font-weight: 600; opacity: .65;
   }
+  .key.down {
+    background: #f4f6fb; color: #0d0f14; border-color: #fff;
+    border-bottom-width: 1px; transform: translateY(2px);
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c, var(--accent)), 0 0 22px color-mix(in srgb, var(--c, var(--accent)) 55%, transparent);
+  }
+  .key.suppressed {
+    border-bottom-width: 1px; transform: translateY(2px); opacity: .5;
+    outline: 2px dashed var(--c, var(--accent)); outline-offset: 2px;
+  }
+  .legend { display: flex; justify-content: center; gap: 22px; margin-top: 16px; color: var(--muted); font-size: 12px; }
+  .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: -3px; margin-right: 7px; }
+  .legend .l-down { background: #f4f6fb; box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent); }
+  .legend .l-sup { background: var(--panel-2); outline: 2px dashed var(--accent); outline-offset: 1px; opacity: .7; }
   .key.selected { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); animation: pulse 1.2s ease-in-out infinite; }
   .key.flash { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c); }
   @keyframes pulse { 50% { box-shadow: 0 0 0 2px var(--bg), 0 0 0 6px color-mix(in srgb, var(--accent) 40%, transparent); } }
@@ -144,8 +157,26 @@
   .empty { color: var(--muted); padding: 14px 10px; font-size: 13px; }
 
   /* devices */
-  .devices li { display: flex; align-items: center; gap: 12px; padding: 10px 4px; }
-  .devices li + li { border-top: 1px solid var(--line); }
+  .devices li {
+    display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 10px;
+    border: 1px solid transparent; transition: background .35s, border-color .35s;
+  }
+  .devices li + li { margin-top: 4px; }
+  .devices li.active { background: color-mix(in srgb, var(--accent) 13%, transparent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); transition: none; }
+  .devices li.off .dev-icon, .devices li.off .dev-text { opacity: .45; }
+  .dev-text { flex: 1; min-width: 0; }
+  .dev-name, .dev-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .last-key:empty { display: none; }
+  .switch {
+    position: relative; width: 40px; height: 23px; flex: none; cursor: pointer;
+    border-radius: 999px; border: 0; background: #2a3040; transition: background .2s;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 3px; left: 3px; width: 17px; height: 17px;
+    border-radius: 50%; background: #cfd5e2; transition: transform .2s, background .2s;
+  }
+  .switch.on { background: var(--accent); }
+  .switch.on::after { transform: translateX(17px); background: #0d0f14; }
   .dev-icon { width: 34px; height: 34px; border-radius: 9px; background: var(--panel-2); display: grid; place-items: center; color: var(--accent); flex: none; }
   .dev-icon svg { width: 18px; height: 18px; }
   .dev-name { font-weight: 550; }
@@ -200,9 +231,13 @@
   <section class="card">
     <div class="card-head">
       <h2>Keyboard</h2>
-      <p class="hint" id="hint">Click two keys to pair them. Click a paired key to find its pair.</p>
+      <p class="hint" id="hint">Click two keys to pair them. Press keys to see them live.</p>
     </div>
     <div class="kbd-scroll"><div class="kbd" id="kbd"></div></div>
+    <div class="legend">
+      <span><i class="l-down"></i>pressed</span>
+      <span><i class="l-sup"></i>held, suppressed by snap tap</span>
+    </div>
   </section>
 
   <div class="grid">
@@ -211,7 +246,7 @@
       <ul class="pairs" id="pairs"></ul>
     </section>
     <section class="card">
-      <div class="card-head"><h2>Keyboards</h2></div>
+      <div class="card-head"><h2>Devices</h2><p class="hint">Press a key to see which device sends it. Switch off anything that isn't a keyboard.</p></div>
       <ul class="devices" id="devices"></ul>
     </section>
   </div>
@@ -352,7 +387,7 @@ function renderKeys() {
   }
   $("hint").textContent = selected
     ? "Now click the opposing key for " + short(selected) + ". Esc to cancel."
-    : "Click two keys to pair them. Click a paired key to find its pair.";
+    : "Click two keys to pair them. Press keys to see them live.";
 }
 
 function renderPairs() {
@@ -394,7 +429,21 @@ function renderPairs() {
   });
 }
 
+const lastKey = {};       // device id -> label of its last pressed key
+let lastDevicesJson = "";
+
+function setGrab(id, grab) {
+  const next = structuredClone(config);
+  const ignore = new Set(next.ignore || []);
+  if (grab) ignore.delete(id); else ignore.add(id);
+  next.ignore = [...ignore].sort();
+  save(next);
+}
+
 function renderDevices() {
+  const json = JSON.stringify([state.enabled, state.devices]);
+  if (json === lastDevicesJson) return;
+  lastDevicesJson = json;
   const list = $("devices");
   list.textContent = "";
   if (!state.devices.length) {
@@ -406,12 +455,22 @@ function renderDevices() {
   }
   for (const d of state.devices) {
     const li = document.createElement("li");
+    li.dataset.id = d.id;
+    li.classList.toggle("off", !d.grabbed);
     const icon = document.createElement("div"); icon.className = "dev-icon"; icon.innerHTML = ICON_KBD;
-    const text = document.createElement("div");
-    const name = document.createElement("div"); name.className = "dev-name"; name.textContent = d.name || "Unnamed keyboard";
-    const path = document.createElement("div"); path.className = "dev-path mono"; path.textContent = d.path;
+    const text = document.createElement("div"); text.className = "dev-text";
+    const name = document.createElement("div"); name.className = "dev-name"; name.textContent = d.name || "Unnamed device";
+    const path = document.createElement("div"); path.className = "dev-path mono";
+    path.textContent = d.id + " · " + d.nodes.map((n) => n.replace("/dev/input/", "")).join(", ");
+    path.title = d.nodes.join("\n");
     text.append(name, path);
-    li.append(icon, text);
+    const key = document.createElement("span"); key.className = "cap last-key"; key.title = "Last key from this device";
+    key.textContent = lastKey[d.id] || "";
+    const sw = document.createElement("button");
+    sw.className = "switch" + (d.grabbed ? " on" : "");
+    sw.title = d.grabbed ? "Grabbed: snap tap applies. Click to release." : "Released: not touched by snap tap. Click to grab.";
+    sw.addEventListener("click", () => setGrab(d.id, !d.grabbed));
+    li.append(icon, text, key, sw);
     list.append(li);
   }
 }
@@ -426,8 +485,8 @@ function renderStatus(error) {
     return;
   }
   st.classList.toggle("on", state.enabled);
-  const n = state.devices.length;
-  text.textContent = state.enabled ? "active · " + n + " keyboard" + (n === 1 ? "" : "s") : "off";
+  const n = state.devices.filter((d) => d.grabbed).length;
+  text.textContent = state.enabled ? "active · " + n + " device" + (n === 1 ? "" : "s") : "off";
   btn.disabled = false;
   btn.className = "btn " + (state.enabled ? "" : "primary");
   btn.textContent = state.enabled ? "Turn off" : "Turn on";
@@ -510,11 +569,42 @@ $("confirm-kill").addEventListener("click", async () => {
   try {
     await api("POST", "/api/kill");
     killed = true;
+    live?.close();
     $("overlay").hidden = false;
   } catch (e) {
     toast(e.message);
   }
 });
+
+const flashTimers = {};
+function flashDevice(id) {
+  const li = $("devices").querySelector('[data-id="' + CSS.escape(id) + '"]');
+  if (!li) return;
+  li.querySelector(".last-key").textContent = lastKey[id];
+  li.classList.add("active");
+  clearTimeout(flashTimers[id]);
+  flashTimers[id] = setTimeout(() => li.classList.remove("active"), 600);
+}
+
+function applyLive(l) {
+  const held = new Set(l.held), out = new Set(l.output);
+  for (const [name, el] of Object.entries(keyEls)) {
+    el.classList.toggle("down", out.has(name));
+    el.classList.toggle("suppressed", held.has(name) && !out.has(name));
+  }
+  const dev = l.source && state?.devices.find((d) => d.nodes.includes(l.source));
+  if (dev) {
+    lastKey[dev.id] = l.key ? short(l.key) : "key";
+    flashDevice(dev.id);
+  }
+}
+
+let live = null;
+function startLive() {
+  // EventSource reconnects by itself after the daemon restarts.
+  live = new EventSource("/api/live");
+  live.onmessage = (e) => applyLive(JSON.parse(e.data));
+}
 
 async function refresh() {
   if (killed) return;
@@ -534,6 +624,7 @@ async function init() {
   }
   buildKeyboard();
   await refresh();
+  startLive();
   setInterval(refresh, 1000);
 }
 

@@ -9,6 +9,15 @@ use crate::keys;
 const DEFAULT_PATH: &str = "/etc/snaptap/config.json";
 const MAX_PAIRS: usize = 32;
 const MAX_LABEL: usize = 80;
+const MAX_IGNORE: usize = 32;
+
+fn is_device_id(id: &str) -> bool {
+    id.split_once(':').is_some_and(|(v, p)| {
+        [v, p]
+            .iter()
+            .all(|s| s.len() == 4 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    })
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Pair {
@@ -21,6 +30,10 @@ pub struct Pair {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Config {
     pub pairs: Vec<Pair>,
+    /// Devices not to grab, as "vendor:product" in lowercase hex (e.g. a mouse
+    /// whose receiver also exposes a keyboard interface).
+    #[serde(default)]
+    pub ignore: Vec<String>,
 }
 
 pub fn path() -> PathBuf {
@@ -41,6 +54,7 @@ impl Default for Config {
                 pair("KEY_LEFT", "KEY_RIGHT", "Arrows H"),
                 pair("KEY_UP", "KEY_DOWN", "Arrows V"),
             ],
+            ignore: Vec::new(),
         }
     }
 }
@@ -51,6 +65,17 @@ impl Config {
         if self.pairs.len() > MAX_PAIRS {
             return Err(format!("at most {MAX_PAIRS} pairs are allowed"));
         }
+        if self.ignore.len() > MAX_IGNORE {
+            return Err(format!("at most {MAX_IGNORE} ignored devices are allowed"));
+        }
+        if let Some(id) = self.ignore.iter().find(|id| !is_device_id(id)) {
+            return Err(format!(
+                "invalid device id {id:?}, expected vendor:product like 1d57:fa60"
+            ));
+        }
+        self.ignore.sort();
+        self.ignore.dedup();
+
         let mut used = HashSet::new();
         for (i, p) in self.pairs.iter_mut().enumerate() {
             let n = i + 1;
@@ -130,7 +155,26 @@ mod tests {
                     label: None,
                 })
                 .collect(),
+            ignore: Vec::new(),
         }
+    }
+
+    #[test]
+    fn validates_ignore_ids() {
+        let mut c = cfg(&[]);
+        c.ignore = vec!["1d57:fa60".into(), "09da:1b9f".into(), "1d57:fa60".into()];
+        assert_eq!(c.validated().unwrap().ignore, ["09da:1b9f", "1d57:fa60"]);
+        for bad in ["1D57:FA60", "1d57", "1d57:fa6", "xxxx:yyyy", ""] {
+            let mut c = cfg(&[]);
+            c.ignore = vec![bad.into()];
+            assert!(c.validated().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn old_config_without_ignore_loads() {
+        let c: Config = serde_json::from_str(r#"{"pairs":[{"a":"KEY_A","b":"KEY_D"}]}"#).unwrap();
+        assert!(c.ignore.is_empty());
     }
 
     #[test]

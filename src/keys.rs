@@ -108,3 +108,7 @@ pub const KEYS: &[(&str, u16, &str)] = &[
 pub fn code(name: &str) -> Option<u16> {
     KEYS.iter().find(|k| k.0 == name).map(|k| k.1)
 }
+
+pub fn name(code: u16) -> Option<&'static str> {
+    KEYS.iter().find(|k| k.1 == code).map(|k| k.0)
+}

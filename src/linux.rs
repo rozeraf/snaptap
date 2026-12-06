@@ -50,6 +50,7 @@ const fn eviocgkey(len: usize) -> libc::Ioctl {
     ioc(IOC_READ, b'E', 0x18, len)
 }
 
+const EVIOCGID: libc::Ioctl = ioc(IOC_READ, b'E', 0x02, mem::size_of::<libc::input_id>());
 const EVIOCGRAB: libc::Ioctl = ioc(IOC_WRITE, b'E', 0x90, mem::size_of::<c_int>());
 const UI_SET_EVBIT: libc::Ioctl = ioc(IOC_WRITE, b'U', 100, mem::size_of::<c_int>());
 const UI_SET_KEYBIT: libc::Ioctl = ioc(IOC_WRITE, b'U', 101, mem::size_of::<c_int>());
@@ -98,9 +99,22 @@ fn device_name(f: &File) -> String {
     let mut name = [0u8; 256];
     // SAFETY: buffer length matches the request.
     unsafe { libc::ioctl(f.as_raw_fd(), eviocgname(name.len()), name.as_mut_ptr()) };
-    CStr::from_bytes_until_nul(&name)
+    let name = CStr::from_bytes_until_nul(&name)
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // Some devices pad their names with spaces ("COMPANY  USB DEVICE  ").
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// "vendor:product" in lowercase hex, the key used by the config's ignore list.
+fn device_id(f: &File) -> String {
+    // SAFETY: input_id is plain data; all-zero is valid.
+    let mut id: libc::input_id = unsafe { mem::zeroed() };
+    // SAFETY: the struct size matches the request.
+    if unsafe { libc::ioctl(f.as_raw_fd(), EVIOCGID, &mut id) } < 0 {
+        return String::new();
+    }
+    format!("{:04x}:{:04x}", id.vendor, id.product)
 }
 
 /// Grabbing while a key is held would swallow its release, so the compositor
@@ -117,25 +131,46 @@ fn wait_keys_released(f: &File) {
     }
 }
 
-struct Keyboard {
+struct Node {
     path: PathBuf,
     name: String,
+    id: String,
+}
+
+struct Keyboard {
+    node: Node,
     file: File,
 }
 
-fn try_grab(path: &Path) -> Option<Keyboard> {
-    let file = OpenOptions::new()
+enum Probe {
+    Grabbed(Keyboard),
+    /// A keyboard-like node whose device is in the ignore list.
+    Ignored(Node),
+    Skip,
+}
+
+fn probe(path: &Path, ignore: &[String]) -> Probe {
+    let Ok(file) = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
         .open(path)
-        .ok()?;
+    else {
+        return Probe::Skip;
+    };
     if !is_keyboard(&file) {
-        return None;
+        return Probe::Skip;
     }
-    let name = device_name(&file);
+    let node = Node {
+        path: path.to_owned(),
+        name: device_name(&file),
+        id: device_id(&file),
+    };
     // Our own virtual device looks like a keyboard too; grabbing it would loop events back.
-    if name == VIRTUAL_NAME {
-        return None;
+    if node.name == VIRTUAL_NAME {
+        return Probe::Skip;
+    }
+    if ignore.contains(&node.id) {
+        return Probe::Ignored(node);
     }
 
     wait_keys_released(&file);
@@ -145,35 +180,11 @@ fn try_grab(path: &Path) -> Option<Keyboard> {
             "Cannot grab {} - add user to 'input' group or run with sudo",
             path.display()
         );
-        return None;
+        return Probe::Skip;
     }
 
-    println!("Grabbed: {} ({name})", path.display());
-    Some(Keyboard {
-        path: path.to_owned(),
-        name,
-        file,
-    })
-}
-
-fn open_keyboards() -> Vec<Keyboard> {
-    let entries = match fs::read_dir(INPUT_DIR) {
-        Ok(e) => e,
-        Err(e) => {
-            eprintln!("Cannot open {INPUT_DIR}: {e}");
-            return Vec::new();
-        }
-    };
-
-    let kbds: Vec<_> = entries
-        .flatten()
-        .filter(|ent| ent.file_name().to_string_lossy().starts_with("event"))
-        .filter_map(|ent| try_grab(&ent.path()))
-        .collect();
-    if kbds.is_empty() {
-        eprintln!("No keyboards found or none could be grabbed.");
-    }
-    kbds
+    println!("Grabbed: {} ({}, {})", path.display(), node.name, node.id);
+    Probe::Grabbed(Keyboard { node, file })
 }
 
 fn watch_input_dir() -> Option<File> {
@@ -184,18 +195,19 @@ fn watch_input_dir() -> Option<File> {
             return None;
         }
         let f = File::from(OwnedFd::from_raw_fd(fd));
-        if libc::inotify_add_watch(fd, c"/dev/input".as_ptr(), libc::IN_CREATE) < 0 {
+        let mask = libc::IN_CREATE | libc::IN_DELETE;
+        if libc::inotify_add_watch(fd, c"/dev/input".as_ptr(), mask) < 0 {
             return None;
         }
         Some(f)
     }
 }
 
-/// Drains pending inotify events and returns newly created /dev/input/event* paths.
-fn created_devices(mut ino: &File) -> Vec<PathBuf> {
+/// Drains pending inotify events: (/dev/input/event* path, true if created, false if deleted).
+fn input_dir_changes(mut ino: &File) -> Vec<(PathBuf, bool)> {
     const HDR: usize = mem::size_of::<libc::inotify_event>();
     let mut buf = [0u8; 4096];
-    let mut paths = Vec::new();
+    let mut changes = Vec::new();
     while let Ok(n) = ino.read(&mut buf) {
         if n == 0 {
             break;
@@ -209,13 +221,14 @@ fn created_devices(mut ino: &File) -> Vec<PathBuf> {
             if let Ok(name) = CStr::from_bytes_until_nul(&buf[off + HDR..name_end]) {
                 let name = name.to_string_lossy();
                 if name.starts_with("event") {
-                    paths.push(Path::new(INPUT_DIR).join(&*name));
+                    let created = ev.mask & libc::IN_CREATE != 0;
+                    changes.push((Path::new(INPUT_DIR).join(&*name), created));
                 }
             }
             off += HDR + ev.len as usize;
         }
     }
-    paths
+    changes
 }
 
 // --- virtual device ---
@@ -319,11 +332,7 @@ impl Output {
     }
 
     fn release_all(&mut self) -> io::Result<()> {
-        let held: Vec<u16> = (0..self.down.len())
-            .filter(|&c| self.down[c])
-            .map(|c| c as u16)
-            .collect();
-        for code in held {
+        for code in set_codes(&self.down) {
             self.key(code, Ev::Up)?;
         }
         Ok(())
@@ -341,33 +350,109 @@ fn snap_tap(cfg: &Config) -> SnapTap<u16> {
     SnapTap::new(&pairs)
 }
 
+fn set_codes(flags: &[bool]) -> Vec<u16> {
+    (0..flags.len())
+        .filter(|&c| flags[c])
+        .map(|c| c as u16)
+        .collect()
+}
+
 struct Daemon {
     shared: Arc<Shared>,
     config_path: PathBuf,
     out: Output,
     ino: File,
     kbds: Vec<Keyboard>,
+    ignored: Vec<Node>,
+    ignore: Vec<String>,
     tap: SnapTap<u16>,
     enabled: bool,
     applied_rev: Option<u64>,
+    /// Keys physically held on the grabbed keyboards, for the live view.
+    held: Vec<bool>,
+    last_live: (Vec<u16>, Vec<u16>),
 }
 
 impl Daemon {
     fn publish_devices(&self) {
-        self.shared.lock().devices = self
+        let mut devices: Vec<DeviceInfo> = Vec::new();
+        let nodes = self
             .kbds
             .iter()
-            .map(|k| DeviceInfo {
-                path: k.path.display().to_string(),
-                name: k.name.clone(),
-            })
-            .collect();
+            .map(|k| (&k.node, true))
+            .chain(self.ignored.iter().map(|n| (n, false)));
+        for (node, grabbed) in nodes {
+            let path = node.path.display().to_string();
+            match devices.iter_mut().find(|d| d.id == node.id) {
+                Some(d) => {
+                    d.nodes.push(path);
+                    // Interfaces of one device add suffixes ("... Keyboard"); show the base name.
+                    if node.name.len() < d.name.len() {
+                        d.name.clone_from(&node.name);
+                    }
+                }
+                None => devices.push(DeviceInfo {
+                    id: node.id.clone(),
+                    name: node.name.clone(),
+                    nodes: vec![path],
+                    grabbed,
+                }),
+            }
+        }
+        self.shared.lock().devices = devices;
     }
 
-    /// Releases everything we hold on the virtual device and forgets pair state.
+    /// Sends pressed keys to the UI when they changed or a key was just pressed.
+    fn publish_live(&mut self, source: Option<(&Path, u16)>) {
+        let snapshot = (set_codes(&self.held), set_codes(&self.out.down));
+        if source.is_none() && snapshot == self.last_live {
+            return;
+        }
+        self.shared.set_live(&snapshot.0, &snapshot.1, source);
+        self.last_live = snapshot;
+    }
+
+    fn probe_into(&mut self, path: &Path) -> bool {
+        match probe(path, &self.ignore) {
+            Probe::Grabbed(k) => self.kbds.push(k),
+            Probe::Ignored(n) => self.ignored.push(n),
+            Probe::Skip => return false,
+        }
+        true
+    }
+
+    /// Releases everything we hold on the virtual device and forgets key state.
     fn reset_output(&mut self) -> io::Result<()> {
         self.tap.reset();
-        self.out.release_all()
+        self.held.fill(false);
+        self.out.release_all()?;
+        self.publish_live(None);
+        Ok(())
+    }
+
+    /// Drops all grabs and, if enabled, grabs every keyboard not in the ignore list.
+    fn regrab(&mut self) -> io::Result<()> {
+        // Dropping the files releases the grabs.
+        self.kbds.clear();
+        self.ignored.clear();
+        if self.enabled {
+            match fs::read_dir(INPUT_DIR) {
+                Ok(entries) => {
+                    for ent in entries.flatten() {
+                        if ent.file_name().to_string_lossy().starts_with("event") {
+                            self.probe_into(&ent.path());
+                        }
+                    }
+                }
+                Err(e) => eprintln!("Cannot open {INPUT_DIR}: {e}"),
+            }
+            if self.kbds.is_empty() {
+                eprintln!("No keyboards found or none could be grabbed.");
+            }
+        }
+        self.reset_output()?;
+        self.publish_devices();
+        Ok(())
     }
 
     /// Applies commands from the web UI / signals. Returns false to quit.
@@ -394,22 +479,24 @@ impl Daemon {
         }
 
         if let Some(cfg) = cfg {
-            self.out.release_all()?;
-            self.tap = snap_tap(&cfg);
             self.applied_rev = Some(rev);
-            println!("Config applied: {} pair(s)", cfg.pairs.len());
+            self.tap = snap_tap(&cfg);
+            println!(
+                "Config applied: {} pair(s), {} ignored device(s)",
+                cfg.pairs.len(),
+                cfg.ignore.len()
+            );
+            if cfg.ignore != self.ignore {
+                self.ignore = cfg.ignore;
+                self.regrab()?;
+            } else {
+                self.reset_output()?;
+            }
         }
 
         if enabled != self.enabled {
             self.enabled = enabled;
-            // Dropping the files releases the grabs.
-            self.kbds = if enabled {
-                open_keyboards()
-            } else {
-                Vec::new()
-            };
-            self.reset_output()?;
-            self.publish_devices();
+            self.regrab()?;
             println!("Snap tap {}", if enabled { "enabled" } else { "disabled" });
         }
         Ok(true)
@@ -430,6 +517,7 @@ impl Daemon {
         }
 
         let mut dead = Vec::new();
+        let mut pressed: Option<(PathBuf, u16)> = None;
         let mut buf = [0u8; mem::size_of::<libc::input_event>()];
         for (i, (pfd, kbd)) in pfds[1..].iter().zip(&self.kbds).enumerate() {
             if pfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
@@ -457,6 +545,16 @@ impl Daemon {
                             1 => Ev::Down,
                             _ => Ev::Repeat,
                         };
+                        if let Some(h) = self.held.get_mut(ev.code as usize) {
+                            match e {
+                                Ev::Up => *h = false,
+                                Ev::Down => *h = true,
+                                Ev::Repeat => {}
+                            }
+                        }
+                        if e == Ev::Down {
+                            pressed = Some((kbd.node.path.clone(), ev.code));
+                        }
                         for (code, e) in self.tap.handle(ev.code, e).into_iter().flatten() {
                             self.out.key(code, e)?;
                         }
@@ -470,22 +568,29 @@ impl Daemon {
         if !dead.is_empty() {
             for &i in dead.iter().rev() {
                 let k = self.kbds.remove(i);
-                eprintln!("Disconnected: {} ({})", k.path.display(), k.name);
+                eprintln!("Disconnected: {} ({})", k.node.path.display(), k.node.name);
             }
             self.reset_output()?;
             self.publish_devices();
         }
 
         if pfds[0].revents & libc::POLLIN != 0 {
-            let created = created_devices(&self.ino);
-            if self.enabled {
-                let before = self.kbds.len();
-                self.kbds.extend(created.iter().filter_map(|p| try_grab(p)));
-                if self.kbds.len() != before {
-                    self.publish_devices();
+            let mut changed = false;
+            for (path, created) in input_dir_changes(&self.ino) {
+                if !created {
+                    let before = self.ignored.len();
+                    self.ignored.retain(|n| n.path != path);
+                    changed |= self.ignored.len() != before;
+                } else if self.enabled {
+                    changed |= self.probe_into(&path);
                 }
             }
+            if changed {
+                self.publish_devices();
+            }
         }
+
+        self.publish_live(pressed.as_ref().map(|(p, c)| (p.as_path(), *c)));
         Ok(())
     }
 }
@@ -524,9 +629,13 @@ pub fn run() -> ExitCode {
         out,
         ino,
         kbds: Vec::new(),
+        ignored: Vec::new(),
+        ignore: Vec::new(),
         tap: SnapTap::new(&[]),
         enabled: false,
         applied_rev: None,
+        held: vec![false; KEY_MAX + 1],
+        last_live: (Vec::new(), Vec::new()),
     };
 
     let result = (|| -> io::Result<()> {
