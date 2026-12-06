@@ -72,46 +72,39 @@ Works on any Linux system with Wayland or X11 (tested on Niri, also compatible w
 
 ### Prerequisites
 
-Rust toolchain (`cargo`). No system libraries needed.
-
-Allow access to input devices without root (relogin after):
-
-```zsh
-sudo groupadd -f uinput
-sudo usermod -aG input,uinput "$USER"
-```
-
-Ensure the uinput module is loaded:
+Rust toolchain (`cargo`). Ensure the uinput module is loaded:
 
 ```zsh
 sudo modprobe uinput
-# to make it persistent:
-echo uinput | sudo tee /etc/modules-load.d/uinput.conf
+echo uinput | sudo tee /etc/modules-load.d/uinput.conf   # persistent
 ```
 
-Optionally add a udev rule so `/dev/uinput` is accessible to the `uinput` group:
-
-```zsh
-echo 'KERNEL=="uinput", GROUP="uinput", MODE="0660"' \
-    | sudo tee /etc/udev/rules.d/99-uinput.rules
-sudo udevadm control --reload-rules && sudo udevadm trigger
-```
-
-### Build
+### Build and install
 
 ```zsh
 cargo build --release
+sudo ./target/release/snaptap install
 ```
 
-### Deploy
+`install` copies the binary to `/usr/local/bin/snaptap`, enables and starts `snaptap.service`
+(root, required for EVIOCGRAB), adds a "SnapTap" entry to the app menu and opens the web UI.
+Run it again after rebuilding to update.
 
 ```zsh
-chmod +x start.sh stop.sh
-./start.sh   # installs systemd service, starts immediately
-./stop.sh    # stops and removes from autostart
+snaptap open              # open the web UI
+sudo snaptap uninstall    # stop and remove everything except the config
+journalctl -u snaptap -f  # logs
 ```
 
-- `start.sh` - installs and starts a systemd system service running `target/release/snaptap`, enables autostart on boot
-- `stop.sh` - stops the service and removes it
+### Web UI
 
-The service runs as root (required for EVIOCGRAB). Logs are in journald: `journalctl -u snaptap -f`.
+The daemon serves it on <http://127.0.0.1:7878> (localhost only):
+
+- click two keys on the keyboard to pair them, label or remove pairs in the list;
+- **Turn off / Turn on** releases or re-grabs the keyboards without stopping the daemon;
+- **Kill** stops the daemon and the UI; it stays stopped until `sudo systemctl start snaptap` or reboot.
+
+Pairs are stored in `/etc/snaptap/config.json` (override with `SNAPTAP_CONFIG`).
+After editing it by hand: `sudo systemctl reload snaptap`.
+
+Keyboards plugged in later are grabbed automatically; a disconnected keyboard is dropped and its held keys released.
