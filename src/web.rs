@@ -8,8 +8,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tiny_http::{Header, Method, Request, Response, Server};
 
-use crate::config::{self, Config};
-use crate::{keys, via};
+use crate::config::Config;
+use crate::keys;
+#[cfg(target_os = "linux")]
+use crate::linux::via;
 
 pub const ADDR: &str = "127.0.0.1:7878";
 const MAX_BODY: u64 = 64 * 1024;
@@ -84,7 +86,7 @@ impl Shared {
 
     /// `held`: physically held keys; `output`: keys down on the virtual keyboard;
     /// `source`: device and key of the latest key press, if any.
-    pub fn set_live(&self, held: &[u16], output: &[u16], source: Option<(&Path, u16)>) {
+    pub fn set_live(&self, held: &[u16], output: &[u16], source: Option<(&str, u16)>) {
         let json = live_json(held, output, source);
         let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
         live.seq += 1;
@@ -104,13 +106,13 @@ impl Shared {
     }
 }
 
-fn live_json(held: &[u16], output: &[u16], source: Option<(&Path, u16)>) -> String {
+fn live_json(held: &[u16], output: &[u16], source: Option<(&str, u16)>) -> String {
     let names =
         |codes: &[u16]| -> Vec<&str> { codes.iter().filter_map(|&c| keys::name(c)).collect() };
     json!({
         "held": names(held),
         "output": names(output),
-        "source": source.map(|(p, _)| p.display().to_string()),
+        "source": source.map(|(s, _)| s),
         "key": source.and_then(|(_, c)| keys::name(c)),
     })
     .to_string()
@@ -201,7 +203,9 @@ fn error(code: u16, msg: &str) -> Resp {
 }
 
 fn state_json(s: &State) -> Value {
-    json!({ "enabled": s.enabled, "devices": s.devices, "config": s.config })
+    // Only Linux can leave single devices out; a Windows keyboard hook can't tell devices apart.
+    let per_device = cfg!(target_os = "linux");
+    json!({ "enabled": s.enabled, "devices": s.devices, "config": s.config, "per_device": per_device })
 }
 
 fn header(req: &Request, name: &str) -> Option<String> {
@@ -224,9 +228,10 @@ fn handle(req: &mut Request, shared: &Shared, config_path: &Path, hosts: &[Strin
         return Outcome::Respond(error(403, "cross-origin request rejected"));
     }
 
-    let (url, query) = req.url().split_once('?').unwrap_or((req.url(), ""));
-    let (url, query) = (url.to_owned(), query.to_owned());
-    Outcome::Respond(match (method, url.as_str()) {
+    let full = req.url().to_owned();
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] // only the VIA route reads it
+    let (url, query) = full.split_once('?').unwrap_or((&full, ""));
+    Outcome::Respond(match (method, url) {
         (Method::Get, "/") => {
             let mut r = respond(200, "text/html; charset=utf-8", INDEX);
             if let Ok(h) = Header::from_bytes("Content-Security-Policy", "frame-ancestors 'none'") {
@@ -243,7 +248,8 @@ fn handle(req: &mut Request, shared: &Shared, config_path: &Path, hosts: &[Strin
                 .collect();
             json_resp(200, &Value::from(keys))
         }
-        (Method::Get, "/api/via/keymap") => via_keymap(&query),
+        #[cfg(target_os = "linux")]
+        (Method::Get, "/api/via/keymap") => via_keymap(query),
         (Method::Put, "/api/config") => put_config(req, shared, config_path),
         (Method::Post, "/api/enable") => set_enabled(shared, true),
         (Method::Post, "/api/disable") => set_enabled(shared, false),
@@ -255,6 +261,7 @@ fn handle(req: &mut Request, shared: &Shared, config_path: &Path, hosts: &[Strin
 }
 
 /// `id=vendor:product&rows=N&cols=M` -> layer 0 key names by matrix position.
+#[cfg(target_os = "linux")]
 fn via_keymap(query: &str) -> Resp {
     let param = |name: &str| {
         query
@@ -269,7 +276,7 @@ fn via_keymap(query: &str) -> Resp {
     let (Some(id), Some(rows), Some(cols)) = (param("id"), size("rows"), size("cols")) else {
         return error(400, "expected id=vendor:product&rows=N&cols=M (1..=32)");
     };
-    if !config::is_device_id(id) {
+    if !crate::config::is_device_id(id) {
         return error(400, "invalid device id");
     }
     match via::read_keymap(id, rows, cols) {
@@ -490,7 +497,7 @@ mod tests {
         };
         assert!(next_data().contains("\"held\":[]"));
         f.shared
-            .set_live(&[30, 32], &[32], Some((Path::new("/dev/input/event3"), 32)));
+            .set_live(&[30, 32], &[32], Some(("/dev/input/event3", 32)));
         let d = next_data();
         assert!(d.contains("\"held\":[\"KEY_A\",\"KEY_D\"]"), "{d}");
         assert!(d.contains("\"output\":[\"KEY_D\"]"), "{d}");

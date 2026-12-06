@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::keys;
 
-const DEFAULT_PATH: &str = "/etc/snaptap/config.json";
 const MAX_PAIRS: usize = 32;
 const MAX_LABEL: usize = 80;
 const MAX_IGNORE: usize = 32;
@@ -41,7 +40,19 @@ pub struct Config {
 }
 
 pub fn path() -> PathBuf {
-    env::var_os("SNAPTAP_CONFIG").map_or_else(|| PathBuf::from(DEFAULT_PATH), PathBuf::from)
+    env::var_os("SNAPTAP_CONFIG").map_or_else(default_path, PathBuf::from)
+}
+
+#[cfg(not(windows))]
+fn default_path() -> PathBuf {
+    PathBuf::from("/etc/snaptap/config.json")
+}
+
+#[cfg(windows)]
+fn default_path() -> PathBuf {
+    let base =
+        env::var_os("ProgramData").map_or_else(|| PathBuf::from(r"C:ProgramData"), PathBuf::from);
+    base.join("snaptap").join("config.json")
 }
 
 impl Default for Config {

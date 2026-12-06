@@ -1,15 +1,12 @@
-#[cfg(target_os = "linux")]
+// Shared with Windows, where nothing uses them until the hook lands (plan stage 3).
+#[cfg_attr(windows, allow(dead_code))]
 mod config;
 mod core;
-#[cfg(target_os = "linux")]
-mod install;
-#[cfg(target_os = "linux")]
+#[cfg_attr(windows, allow(dead_code))]
 mod keys;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "linux")]
-mod via;
-#[cfg(target_os = "linux")]
+#[cfg_attr(windows, allow(dead_code))]
 mod web;
 #[cfg(windows)]
 mod windows;
@@ -26,9 +23,9 @@ fn main() -> std::process::ExitCode {
     #[cfg(target_os = "linux")]
     return match std::env::args().nth(1).as_deref() {
         None => linux::run(),
-        Some("install") => install::install(),
-        Some("uninstall") => install::uninstall(),
-        Some("open") => install::open(),
+        Some("install") => linux::install::install(),
+        Some("uninstall") => linux::install::uninstall(),
+        Some("open") => linux::install::open(),
         Some("-h" | "--help") => {
             println!("{USAGE}");
             std::process::ExitCode::SUCCESS
