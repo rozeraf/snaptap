@@ -219,6 +219,12 @@
   .icon-btn.del:hover { background: rgba(248, 113, 113, .12); color: var(--red); }
   .icon-btn svg { width: 15px; height: 15px; }
   .empty { color: var(--muted); padding: 14px 10px; font-size: 13px; }
+  h2 .count { margin-left: 4px; color: var(--dim); font-size: 12px; font-weight: 600; }
+  .pairs li.add {
+    margin-top: 6px; padding: 9px 10px; border: 1px dashed var(--line); color: var(--muted); cursor: pointer; font-size: 13px;
+  }
+  .pairs li.add:hover, .pairs li.add.on { border-color: var(--accent); color: var(--text); background: transparent; }
+  .pairs li.add b { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: var(--panel-2); font-weight: 500; font-size: 16px; }
 
   /* devices */
   .devices li {
@@ -317,7 +323,7 @@
 
   <div class="grid">
     <section class="card">
-      <div class="card-head"><h2>Pairs</h2><p class="hint">When both keys are held, only the last one pressed counts. Click a key here to change it.</p></div>
+      <div class="card-head"><h2>Pairs <span class="count" id="pair-count"></span></h2><p class="hint">When both keys are held, only the last one pressed counts. Click a key here to change it.</p></div>
       <ul class="pairs" id="pairs"></ul>
     </section>
     <section class="card">
@@ -397,7 +403,8 @@ const VIA_DEFS = "https://usevia.app/definitions";
 let labels = {};          // KEY_A -> "A"
 let config = null;        // { pairs, ignore, names }
 let state = null;         // last /api/state
-// Key picking: {first} while creating a pair, {pair, slot} while changing one key of a pair.
+// Key picking: {start} before the first key of a new pair, {first} after it,
+// {pair, slot} while changing one key of a pair.
 let pick = null;
 let killed = false;
 const keyEls = {};        // key name -> elements (a layout may repeat a key)
@@ -638,7 +645,7 @@ const pickedKey = () => pick && (pick.first || config.pairs[pick.pair]?.[pick.sl
 function unavailable(name) {
   if (!pick) return false;
   const i = pairOf(name);
-  if (pick.first) return i >= 0;
+  if (pick.start || pick.first) return i >= 0;
   return i >= 0 && name !== config.pairs[pick.pair][pick.slot];
 }
 
@@ -674,7 +681,10 @@ function renderKeys() {
     const b = document.createElement("b");
     const muted = document.createElement("span");
     muted.className = "muted";
-    if (pick.first) {
+    if (pick.start) {
+      b.textContent = "New pair: ";
+      text.append(b, "click its first key.");
+    } else if (pick.first) {
       b.textContent = "Pairing " + short(pick.first) + ": ";
       text.append(b, "click the opposing key.");
     } else {
@@ -684,6 +694,7 @@ function renderKeys() {
     muted.textContent = " Dimmed keys are already in a pair. Esc cancels.";
     text.append(muted);
   }
+  $("pairs").querySelector("li.add")?.classList.toggle("on", !!pick && !!(pick.start || pick.first));
   $("pairs").querySelectorAll("button.cap").forEach((c) => {
     c.classList.toggle("picked", !!pick && pick.pair === Number(c.dataset.index) && pick.slot === c.dataset.slot);
   });
@@ -717,13 +728,7 @@ function removePair(i) {
 function renderPairs() {
   const list = $("pairs");
   list.textContent = "";
-  if (!config.pairs.length) {
-    const li = document.createElement("li");
-    li.className = "empty";
-    li.textContent = "No pairs. Click two keys on the keyboard above.";
-    list.append(li);
-    return;
-  }
+  $("pair-count").textContent = config.pairs.length + " / 32";
   config.pairs.forEach((p, i) => {
     const li = document.createElement("li");
     li.style.setProperty("--c", color(i));
@@ -758,6 +763,17 @@ function renderPairs() {
     li.append(sw, cap("a"), arrow, cap("b"), label, del);
     list.append(li);
   });
+  if (config.pairs.length < 32) {
+    const add = document.createElement("li");
+    add.className = "add";
+    add.tabIndex = 0;
+    const plus = document.createElement("b"); plus.textContent = "+";
+    add.append(plus, "New pair: click two keys on the keyboard");
+    const start = () => setPick(pick?.start || pick?.first ? null : { start: true });
+    add.addEventListener("click", start);
+    add.addEventListener("keydown", (e) => { if (e.key === "Enter") start(); });
+    list.append(add);
+  }
 }
 
 function onKey(name) {
@@ -774,6 +790,11 @@ function onKey(name) {
   }
   const current = pickedKey();
   if (name === current) { setPick(null); return; }
+  if (pick.start) {
+    if (i >= 0) { toast(short(name) + " is already in " + pairText(config.pairs[i]) + "."); flash(i); return; }
+    setPick({ first: name });
+    return;
+  }
   if (unavailable(name)) {
     toast(short(name) + " is already in " + pairText(config.pairs[i]) + ".");
     flash(i);
@@ -868,9 +889,12 @@ function renderDevices() {
       input.focus();
     });
     row.append(name, pen);
-    const sub = document.createElement("div"); sub.className = "dev-sub";
-    sub.textContent = d.grabbed ? "Snap tap applies" : "Works normally, without snap tap";
-    text.append(row, sub);
+    text.append(row);
+    if (!d.grabbed) {
+      const sub = document.createElement("div"); sub.className = "dev-sub";
+      sub.textContent = "Snap tap off: keys pass through as is";
+      text.append(sub);
+    }
     const key = document.createElement("span"); key.className = "cap last-key"; key.title = "Last key from this device";
     key.textContent = lastKey[d.id] || "";
     const apply = document.createElement("label"); apply.className = "apply";
@@ -905,7 +929,7 @@ function renderStatus(error) {
     ? "Turn off: release all keyboards (the service and this page keep running)"
     : "Turn on: grab keyboards and apply snap tap";
   const n = state.devices.filter((d) => d.grabbed).length;
-  text.textContent = state.enabled ? "on · " + n + " device" + (n === 1 ? "" : "s") : "off";
+  text.textContent = state.enabled ? "on · " + n + " keyboard" + (n === 1 ? "" : "s") : "off";
 }
 
 let lastConfigJson = "";
