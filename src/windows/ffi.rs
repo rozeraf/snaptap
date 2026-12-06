@@ -245,7 +245,9 @@ pub const MB_ICONINFORMATION: u32 = 0x40;
 pub const IDYES: i32 = 6;
 pub const IDNO: i32 = 7;
 pub const HKEY_LOCAL_MACHINE: Handle = 0x8000_0002u32 as i32 as Handle;
+pub const HKEY_CURRENT_USER: Handle = 0x8000_0001u32 as i32 as Handle;
 pub const KEY_WRITE: u32 = 0x2_0006;
+pub const RRF_RT_REG_SZ: u32 = 2;
 pub const KEY_WOW64_64KEY: u32 = 0x100;
 pub const REG_SZ: u32 = 1;
 pub const REG_DWORD: u32 = 4;
@@ -291,6 +293,15 @@ unsafe extern "system" {
         len: u32,
     ) -> u32;
     pub fn RegCloseKey(key: Handle) -> u32;
+    pub fn RegGetValueW(
+        key: Handle,
+        subkey: *const u16,
+        value: *const u16,
+        flags: u32,
+        kind: *mut u32,
+        data: *mut c_void,
+        len: *mut u32,
+    ) -> u32;
     pub fn RegDeleteKeyExW(key: Handle, subkey: *const u16, access: u32, reserved: u32) -> u32;
 }
 

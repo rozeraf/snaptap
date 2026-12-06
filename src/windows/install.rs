@@ -193,9 +193,66 @@ fn run_hidden(program: &str, args: &[&str]) -> Result<(), String> {
     ))
 }
 
+/// Chromium browsers that can show a page as an app window (--app).
+const APP_BROWSERS: &[(&str, &str)] = &[
+    ("msedge.exe", r"MicrosoftEdgeApplication"),
+    ("chrome.exe", r"GoogleChromeApplication"),
+    ("brave.exe", r"BraveSoftwareBrave-BrowserApplication"),
+    ("vivaldi.exe", r"VivaldiApplication"),
+];
+
+fn reg_app_path(root: Handle, exe: &str) -> Option<PathBuf> {
+    let subkey = wide(&format!(
+        r"SoftwareMicrosoftWindowsCurrentVersionApp Paths{exe}"
+    ));
+    let mut buf = [0u16; 512];
+    let mut len = (buf.len() * 2) as u32;
+    // SAFETY: buf holds len bytes; a null value name reads the default value.
+    let rc = unsafe {
+        RegGetValueW(
+            root,
+            subkey.as_ptr(),
+            ptr::null(),
+            RRF_RT_REG_SZ,
+            ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    let path = PathBuf::from(from_wide(&buf).trim_matches('"'));
+    (rc == 0 && path.is_file()).then_some(path)
+}
+
+fn app_browser() -> Option<PathBuf> {
+    let bases: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+        .iter()
+        .filter_map(env::var_os)
+        .map(PathBuf::from)
+        .collect();
+    APP_BROWSERS.iter().find_map(|&(exe, dir)| {
+        reg_app_path(HKEY_CURRENT_USER, exe)
+            .or_else(|| reg_app_path(HKEY_LOCAL_MACHINE, exe))
+            .or_else(|| {
+                bases
+                    .iter()
+                    .map(|b| b.join(dir).join(exe))
+                    .find(|p| p.is_file())
+            })
+    })
+}
+
+/// Opens the web UI as an app window of a Chromium browser, else in the default browser.
 pub fn open_ui() {
     let url = web::url();
     println!("Web UI: {url}");
+    if let Some(browser) = app_browser()
+        && Command::new(&browser)
+            .arg(format!("--app={url}"))
+            .spawn()
+            .is_ok()
+    {
+        return;
+    }
     let (verb, file) = (wide("open"), wide(&url));
     // SAFETY: both strings outlive the call.
     unsafe {
