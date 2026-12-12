@@ -343,7 +343,7 @@ pub fn run(interactive: bool) -> ExitCode {
         return ExitCode::FAILURE;
     }
     if interactive {
-        open_ui();
+        thread::spawn(open_ui);
     } else {
         println!("Web UI: {}", web::url());
     }

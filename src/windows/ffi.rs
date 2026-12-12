@@ -157,6 +157,11 @@ pub const DPI_PER_MONITOR_V2: Handle = -4;
 pub const SW_SHOWMINIMIZED: u32 = 2;
 pub const SW_SHOWMAXIMIZED: u32 = 3;
 pub const WPF_ASYNCWINDOWPLACEMENT: u32 = 4;
+pub const GWL_STYLE: i32 = -16;
+pub const WS_THICKFRAME: isize = 0x4_0000;
+/// SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
+pub const SWP_ONLY_PLACE: u32 = 0x4014;
+pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
 /// WINDOWPLACEMENT
 #[repr(C)]
@@ -258,6 +263,13 @@ unsafe extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> Handle;
     pub fn GetCurrentThreadId() -> u32;
     pub fn AttachConsole(pid: u32) -> i32;
+    pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+    pub fn QueryFullProcessImageNameW(
+        process: Handle,
+        flags: u32,
+        buf: *mut u16,
+        len: *mut u32,
+    ) -> i32;
     pub fn MultiByteToWideChar(
         codepage: u32,
         flags: u32,
@@ -400,6 +412,23 @@ unsafe extern "system" {
         info: *mut c_void,
     ) -> i32;
     pub fn SetThreadDpiAwarenessContext(context: Handle) -> Handle;
+    pub fn FindWindowExW(
+        parent: Handle,
+        after: Handle,
+        class: *const u16,
+        title: *const u16,
+    ) -> Handle;
+    pub fn GetWindowLongPtrW(hwnd: Handle, index: i32) -> isize;
+    pub fn GetWindowThreadProcessId(hwnd: Handle, pid: *mut u32) -> u32;
+    pub fn SetWindowPos(
+        hwnd: Handle,
+        after: Handle,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        flags: u32,
+    ) -> i32;
     pub fn FindWindowW(class: *const u16, title: *const u16) -> Handle;
     pub fn IsWindow(hwnd: Handle) -> i32;
     pub fn IsWindowVisible(hwnd: Handle) -> i32;

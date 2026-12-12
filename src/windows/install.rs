@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use std::{env, io, mem, ptr, thread};
 
 use super::ffi::*;
+use super::window::Opening;
 use super::{hook, setup};
 use crate::config::{self, Config};
 use crate::web;
@@ -210,7 +211,7 @@ fn is_installed() -> bool {
     env::current_exe().is_ok_and(|p| same_path(&p, &installed_exe()))
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
+pub fn same_path(a: &Path, b: &Path) -> bool {
     a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
@@ -306,6 +307,7 @@ fn app_browser() -> Option<PathBuf> {
 /// Opens the web UI as an app window of a Chromium browser, else (or if the user prefers
 /// it) in the default browser.
 /// As admin it goes through Explorer, which can't pass --app but drops the admin rights.
+/// Takes until the window is there.
 pub fn open_ui() {
     let url = web::url();
     println!("Web UI: {url}");
@@ -315,12 +317,18 @@ pub fn open_ui() {
     }
     if Config::load(&config::path()).app_window
         && let Some(browser) = app_browser()
-        && Command::new(&browser)
+    {
+        let opening = Opening::prepare();
+        if Command::new(&browser)
             .arg(format!("--app={url}"))
             .spawn()
             .is_ok()
-    {
-        return;
+        {
+            if let Some(opening) = opening {
+                opening.finish(&browser);
+            }
+            return;
+        }
     }
     let (verb, file) = (wide("open"), wide(&url));
     // SAFETY: both strings outlive the call.
@@ -343,7 +351,7 @@ pub fn open_ui_as_user() {
         // The installed exe without arguments opens the UI.
         let _ = Command::new("explorer.exe").arg(installed_exe()).spawn();
     } else {
-        open_ui();
+        thread::spawn(open_ui);
     }
 }
 

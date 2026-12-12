@@ -1,15 +1,17 @@
 //! Remembers where the UI's app window was and how large.
 //!
 //! The window belongs to the browser, which takes --window-position and --window-size only
-//! when it isn't running yet. So the daemon finds the window and moves it itself.
+//! when it isn't running yet. So whoever starts the browser catches the new window, before it
+//! shows if possible (Opening). The daemon tracks it from then on (Tracker).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use std::{fs, mem};
+use std::{fs, mem, ptr, thread};
 
 use serde::{Deserialize, Serialize};
 
 use super::ffi::*;
+use super::install::same_path;
 use crate::config;
 
 /// Chromium's windows. App windows are titled like the page, tabs get " - <browser>" added.
@@ -25,8 +27,124 @@ struct Place {
     maximized: bool,
 }
 
+fn file() -> PathBuf {
+    config::path().with_file_name("window.json")
+}
+
+fn load() -> Option<Place> {
+    serde_json::from_slice(&fs::read(file()).ok()?).ok()
+}
+
+/// Puts the window of a browser we are about to start in its place.
+pub struct Opening {
+    place: Place,
+    existing: Vec<Handle>,
+}
+
+impl Opening {
+    /// Call before starting the browser. None if there is no place to restore.
+    pub fn prepare() -> Option<Self> {
+        Some(Self {
+            place: load()?,
+            existing: browser_windows(),
+        })
+    }
+
+    /// Call right after starting the browser; returns once its window is in place.
+    pub fn finish(self, browser: &Path) {
+        // SAFETY: plain calls; only this thread is switched, and back again.
+        let old = unsafe { SetThreadDpiAwarenessContext(DPI_PER_MONITOR_V2) };
+        if let Some(hwnd) = self.wait_for_window(browser) {
+            self.settle(hwnd);
+        }
+        unsafe { SetThreadDpiAwarenessContext(old) };
+    }
+
+    fn wait_for_window(&self, browser: &Path) -> Option<Handle> {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10) {
+            let new = browser_windows()
+                .into_iter()
+                .find(|h| !self.existing.contains(h) && belongs_to(*h, browser));
+            if new.is_some() {
+                return new;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        None
+    }
+
+    fn settle(&self, hwnd: Handle) {
+        let [left, top, right, bottom] = self.place.rect;
+        // SetWindowPlacement would show it too early, so it has to wait.
+        // SAFETY: plain calls; a stale handle is harmless.
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                let (w, h) = (right - left, bottom - top);
+                SetWindowPos(hwnd, 0, left, top, w, h, SWP_ONLY_PLACE);
+            }
+            let start = Instant::now();
+            while IsWindowVisible(hwnd) == 0 {
+                if IsWindow(hwnd) == 0 || start.elapsed() > Duration::from_secs(5) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+        // While opening, the browser may still apply its own position.
+        let shown = Instant::now();
+        let mut last_put: Option<Instant> = None;
+        while shown.elapsed() < Duration::from_millis(500) {
+            if place_of(hwnd).is_some_and(|now| now != self.place)
+                && last_put.is_none_or(|t| t.elapsed() > Duration::from_millis(50))
+            {
+                put(hwnd, self.place);
+                last_put = Some(Instant::now());
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+/// Normal top-level Chromium windows, not its menus and tooltips.
+fn browser_windows() -> Vec<Handle> {
+    let class = wide(CLASS);
+    let mut found = Vec::new();
+    let mut hwnd = 0;
+    // SAFETY: class outlives the calls; a handle that went away just ends the search.
+    unsafe {
+        loop {
+            hwnd = FindWindowExW(0, hwnd, class.as_ptr(), ptr::null());
+            if hwnd == 0 {
+                return found;
+            }
+            if GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME != 0 {
+                found.push(hwnd);
+            }
+        }
+    }
+}
+
+/// Other programs (Electron) use the same window class.
+fn belongs_to(hwnd: Handle, exe: &Path) -> bool {
+    let mut buf = [0u16; 512];
+    let mut len = buf.len() as u32;
+    // SAFETY: buf holds len characters; the process handle is closed.
+    let ok = unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process == 0 {
+            return false;
+        }
+        let ok = QueryFullProcessImageNameW(process, 0, buf.as_mut_ptr(), &mut len) != 0;
+        CloseHandle(process);
+        ok
+    };
+    ok && same_path(Path::new(&from_wide(&buf)), exe)
+}
+
 pub struct Tracker {
-    path: PathBuf,
     saved: Option<Place>,
     changed: Option<(Place, Instant)>,
     /// Windows already put in place; any other one was just opened.
@@ -40,12 +158,8 @@ pub struct Tracker {
 
 impl Tracker {
     pub fn new() -> Self {
-        let path = config::path().with_file_name("window.json");
         Self {
-            saved: fs::read(&path)
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok()),
-            path,
+            saved: load(),
             changed: None,
             seen: Vec::new(),
             placing: None,
@@ -54,7 +168,7 @@ impl Tracker {
         }
     }
 
-    /// Call often: a new window visibly jumps to its place at the next call.
+    /// Call every 100 ms or so.
     pub fn tick(&mut self) {
         // SAFETY: plain Win32 calls; stale handles are harmless.
         let hwnd = unsafe {
@@ -103,7 +217,7 @@ impl Tracker {
     fn save(&mut self, place: Place) {
         self.saved = Some(place);
         if let Ok(json) = serde_json::to_vec(&place)
-            && let Err(e) = fs::write(&self.path, json)
+            && let Err(e) = fs::write(file(), json)
         {
             eprintln!("Window position not remembered: {e}");
         }
