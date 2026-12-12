@@ -48,3 +48,4 @@ the old versions are on the [releases page](https://github.com/rozeraf/snaptap/r
 - **windows:** held keys keep repeating through snap tap
 - **windows:** the UI window no longer flashes at its default place
 - **linux:** the app window closes after uninstalling
+- **ui:** picking keys for a pair no longer moves the keyboard
