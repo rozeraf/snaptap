@@ -1,5 +1,5 @@
 use std::io::{Cursor, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -48,7 +48,6 @@ pub struct DeviceInfo {
 
 /// State shared between the input loop and the web server.
 pub struct State {
-    pub enabled: bool,
     pub quit: bool,
     pub config: Config,
     pub config_rev: u64,
@@ -74,13 +73,15 @@ pub struct Shared {
     state: Mutex<State>,
     live: Mutex<Live>,
     live_changed: Condvar,
+    /// The config file. Held while saving: the state lock must stay free then, as
+    /// the input loop takes it.
+    config_path: Mutex<PathBuf>,
 }
 
 impl Shared {
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Config, config_path: PathBuf) -> Self {
         Self {
             state: Mutex::new(State {
-                enabled: true,
                 quit: false,
                 config,
                 config_rev: 0,
@@ -92,6 +93,30 @@ impl Shared {
                 json: live_json(&[], &[], None),
             }),
             live_changed: Condvar::new(),
+            config_path: Mutex::new(config_path),
+        }
+    }
+
+    /// Changes the config and saves it. Nothing changes if saving fails.
+    fn update(&self, change: impl FnOnce(&mut Config)) -> Result<(), String> {
+        let path = self
+            .config_path
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut config = self.lock().config.clone();
+        change(&mut config);
+        config
+            .save(&path)
+            .map_err(|e| format!("cannot save {}: {e}", path.display()))?;
+        self.lock().set_config(config);
+        Ok(())
+    }
+
+    /// Switches snap tap, remembered across restarts. Works even if saving fails.
+    pub fn set_enabled(&self, on: bool) {
+        if let Err(e) = self.update(|c| c.enabled = on) {
+            eprintln!("On/off state not remembered: {e}");
+            self.lock().config.enabled = on;
         }
     }
 
@@ -134,10 +159,10 @@ fn live_json(held: &[u16], output: &[u16], source: Option<(&str, u16)>) -> Strin
 }
 
 /// Returns false if the port could not be opened.
-pub fn spawn(shared: Arc<Shared>, config_path: PathBuf) -> bool {
+pub fn spawn(shared: Arc<Shared>) -> bool {
     match Server::http(ADDR) {
         Ok(server) => {
-            thread::spawn(move || serve(&server, &shared, &config_path));
+            thread::spawn(move || serve(&server, &shared));
             true
         }
         Err(e) => {
@@ -155,11 +180,11 @@ enum Outcome {
     Live,
 }
 
-fn serve(server: &Server, shared: &Arc<Shared>, config_path: &Path) {
+fn serve(server: &Server, shared: &Arc<Shared>) {
     let port = server.server_addr().to_ip().map_or(0, |a| a.port());
     let hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
     for mut req in server.incoming_requests() {
-        match handle(&mut req, shared, config_path, &hosts) {
+        match handle(&mut req, shared, &hosts) {
             Outcome::Respond(resp) => {
                 let _ = req.respond(resp);
             }
@@ -225,7 +250,7 @@ fn error(code: u16, msg: &str) -> Resp {
 fn state_json(s: &State) -> Value {
     // Only Linux can leave single devices out; a Windows keyboard hook can't tell devices apart.
     let per_device = cfg!(target_os = "linux");
-    json!({ "enabled": s.enabled, "devices": s.devices, "config": s.config,
+    json!({ "enabled": s.config.enabled, "devices": s.devices, "config": s.config,
         "per_device": per_device, "os": std::env::consts::OS, "autostart": s.autostart })
 }
 
@@ -236,7 +261,7 @@ fn header(req: &Request, name: &str) -> Option<String> {
         .map(|h| h.value.as_str().to_owned())
 }
 
-fn handle(req: &mut Request, shared: &Shared, config_path: &Path, hosts: &[String]) -> Outcome {
+fn handle(req: &mut Request, shared: &Shared, hosts: &[String]) -> Outcome {
     // The daemon runs as root: reject DNS-rebinding (foreign Host) and
     // cross-site requests (foreign Origin) from pages open in the browser.
     if !header(req, "Host").is_some_and(|h| hosts.contains(&h)) {
@@ -273,7 +298,7 @@ fn handle(req: &mut Request, shared: &Shared, config_path: &Path, hosts: &[Strin
         }
         #[cfg(target_os = "linux")]
         (Method::Get, "/api/via/keymap") => via_keymap(query),
-        (Method::Put, "/api/config") => put_config(req, shared, config_path),
+        (Method::Put, "/api/config") => put_config(req, shared),
         (Method::Post, "/api/enable") => set_enabled(shared, true),
         (Method::Post, "/api/disable") => set_enabled(shared, false),
         #[cfg(windows)]
@@ -329,12 +354,11 @@ fn set_autostart(shared: &Shared, on: bool) -> Resp {
 }
 
 fn set_enabled(shared: &Shared, enabled: bool) -> Resp {
-    let mut s = shared.lock();
-    s.enabled = enabled;
-    json_resp(200, &state_json(&s))
+    shared.set_enabled(enabled);
+    json_resp(200, &state_json(&shared.lock()))
 }
 
-fn put_config(req: &mut Request, shared: &Shared, config_path: &Path) -> Resp {
+fn put_config(req: &mut Request, shared: &Shared) -> Resp {
     let mut body = String::new();
     if let Err(e) = req.as_reader().take(MAX_BODY + 1).read_to_string(&mut body) {
         return error(400, &format!("cannot read body: {e}"));
@@ -349,12 +373,17 @@ fn put_config(req: &mut Request, shared: &Shared, config_path: &Path) -> Resp {
         Ok(c) => c,
         Err(e) => return error(400, &e),
     };
-    if let Err(e) = config.save(config_path) {
-        return error(500, &format!("cannot save {}: {e}", config_path.display()));
+    // The switch has its own requests; a page with an older copy must not flip it back.
+    let saved = shared.update(|c| {
+        *c = Config {
+            enabled: c.enabled,
+            ..config
+        }
+    });
+    if let Err(e) = saved {
+        return error(500, &e);
     }
-    let mut s = shared.lock();
-    s.set_config(config);
-    json_resp(200, &state_json(&s))
+    json_resp(200, &state_json(&shared.lock()))
 }
 
 #[cfg(test)]
@@ -373,10 +402,10 @@ mod tests {
     fn start(name: &str) -> Fixture {
         let server = Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
-        let shared = Arc::new(Shared::new(Config::default()));
         let path = env::temp_dir().join(format!("snaptap-web-{}-{name}.json", std::process::id()));
-        let (s, p) = (shared.clone(), path.clone());
-        thread::spawn(move || serve(&server, &s, &p));
+        let shared = Arc::new(Shared::new(Config::default(), path.clone()));
+        let s = shared.clone();
+        thread::spawn(move || serve(&server, &s));
         Fixture { port, shared, path }
     }
 
@@ -447,10 +476,24 @@ mod tests {
         );
         let evil = "Origin: http://evil.com\r\n";
         assert_eq!(request(&f, "POST", "/api/disable", None, evil, "").0, 403);
-        assert!(f.shared.lock().enabled);
+        assert!(f.shared.lock().config.enabled);
         let ours = format!("Origin: http://127.0.0.1:{}\r\n", f.port);
         assert_eq!(request(&f, "POST", "/api/disable", None, &ours, "").0, 200);
-        assert!(!f.shared.lock().enabled);
+        assert!(!f.shared.lock().config.enabled);
+    }
+
+    #[test]
+    fn on_off_is_remembered() {
+        let f = start("onoff");
+        let page = r#"{"pairs":[]}"#;
+        assert_eq!(request(&f, "POST", "/api/disable", None, "", "").0, 200);
+        assert!(!Config::load(&f.path).enabled);
+        // A page that still thinks it is on saves something else.
+        assert_eq!(request(&f, "PUT", "/api/config", None, "", page).0, 200);
+        assert!(!Config::load(&f.path).enabled);
+        assert_eq!(request(&f, "POST", "/api/enable", None, "", "").0, 200);
+        assert!(Config::load(&f.path).enabled);
+        fs::remove_file(&f.path).unwrap();
     }
 
     #[test]

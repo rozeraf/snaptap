@@ -37,6 +37,9 @@ pub struct Config {
     /// User-given device names by "vendor:product" (the kernel's are often generic).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub names: BTreeMap<String, String>,
+    /// Snap tap is on; kept so a restart doesn't turn it back on.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub enabled: bool,
     /// Show the tray icon (Windows only).
     #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
     pub tray: bool,
@@ -78,6 +81,7 @@ impl Default for Config {
             ],
             ignore: Vec::new(),
             names: BTreeMap::new(),
+            enabled: true,
             tray: true,
         }
     }
@@ -201,6 +205,7 @@ mod tests {
                 .collect(),
             ignore: Vec::new(),
             names: BTreeMap::new(),
+            enabled: true,
             tray: true,
         }
     }

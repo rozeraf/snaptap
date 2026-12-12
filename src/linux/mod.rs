@@ -477,7 +477,7 @@ impl Daemon {
             let changed = self.applied_rev != Some(s.config_rev);
             (
                 s.quit,
-                s.enabled,
+                s.config.enabled,
                 s.config_rev,
                 changed.then(|| s.config.clone()),
             )
@@ -615,7 +615,7 @@ pub fn run() -> ExitCode {
     }
 
     let config_path = config::path();
-    let shared = Arc::new(Shared::new(Config::load(&config_path)));
+    let shared = Arc::new(Shared::new(Config::load(&config_path), config_path.clone()));
 
     let Some(out) = Output::create() else {
         return ExitCode::FAILURE;
@@ -629,7 +629,7 @@ pub fn run() -> ExitCode {
         return ExitCode::FAILURE;
     };
 
-    web::spawn(shared.clone(), config_path.clone());
+    web::spawn(shared.clone());
     println!("Web UI: {}", web::url());
 
     let mut d = Daemon {

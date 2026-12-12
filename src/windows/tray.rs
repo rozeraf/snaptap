@@ -100,7 +100,7 @@ fn sync(hwnd: Handle) {
     let Some(shared) = shared() else { return };
     let want = {
         let s = shared.lock();
-        s.config.tray.then_some(s.enabled)
+        s.config.tray.then_some(s.config.enabled)
     };
     let shown = SHOWN.get();
     if want == shown {
@@ -146,7 +146,7 @@ fn notify(hwnd: Handle, action: u32, on: bool) -> bool {
 
 fn menu(hwnd: Handle) {
     let Some(shared) = shared() else { return };
-    let enabled = shared.lock().enabled;
+    let enabled = shared.lock().config.enabled;
     // SAFETY: plain Win32 calls; the strings outlive AppendMenuW, the menu is destroyed below.
     let cmd = unsafe {
         let menu = CreatePopupMenu();
@@ -181,10 +181,7 @@ fn menu(hwnd: Handle) {
     };
     match cmd {
         CMD_OPEN => install::open_ui_as_user(),
-        CMD_TOGGLE => {
-            let mut s = shared.lock();
-            s.enabled = !s.enabled;
-        }
+        CMD_TOGGLE => shared.set_enabled(!enabled),
         CMD_STOP => shared.lock().quit = true,
         _ => {}
     }

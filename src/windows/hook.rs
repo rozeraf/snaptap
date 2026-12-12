@@ -238,7 +238,7 @@ impl State {
             let changed = self.applied_rev != Some(s.config_rev);
             (
                 s.quit,
-                s.enabled,
+                s.config.enabled,
                 s.config_rev,
                 changed.then(|| s.config.clone()),
             )
@@ -332,9 +332,9 @@ fn message_window(instance: Handle) -> io::Result<Handle> {
 /// `interactive`: started by the user, so open the web UI.
 pub fn run(interactive: bool) -> ExitCode {
     let config_path = config::path();
-    let shared = Arc::new(Shared::new(Config::load(&config_path)));
+    let shared = Arc::new(Shared::new(Config::load(&config_path), config_path));
     // A second instance would install a second hook; the port tells us one is running.
-    if !web::spawn(shared.clone(), config_path) {
+    if !web::spawn(shared.clone()) {
         eprintln!("snaptap seems to be running already: {}", web::url());
         if interactive {
             open_ui();
