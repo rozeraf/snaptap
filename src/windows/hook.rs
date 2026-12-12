@@ -16,6 +16,7 @@ use super::ffi::*;
 use super::install::open_ui;
 use super::raw;
 use super::scancode::{self, Decision, Filter};
+use super::tray;
 use crate::config::{self, Config};
 use crate::keys;
 use crate::web::{self, Shared};
@@ -198,7 +199,7 @@ impl State {
             )
         };
         if quit {
-            println!("Kill requested from web UI.");
+            println!("Stop requested.");
             return false;
         }
         if let Some(cfg) = cfg {
@@ -304,6 +305,7 @@ pub fn run(interactive: bool) -> ExitCode {
 
     // SAFETY: plain Win32 calls on this thread.
     let (instance, thread) = unsafe { (GetModuleHandleW(ptr::null()), GetCurrentThreadId()) };
+    tray::spawn(shared.clone());
     STATE.set(Some(State {
         shared,
         thread,
@@ -343,10 +345,11 @@ pub fn run(interactive: bool) -> ExitCode {
             "Cannot install the keyboard hook: {}",
             io::Error::last_os_error()
         );
+        tray::remove();
         return ExitCode::FAILURE;
     }
     STATE.with_borrow_mut(|s| s.as_mut().map(|s| s.hook = hook));
-    println!("Snap tap active. Ctrl+C to stop.");
+    println!("Snap tap active.");
 
     // SAFETY: standard message loop; the timer and posted messages belong to this thread.
     unsafe {
@@ -372,6 +375,7 @@ pub fn run(interactive: bool) -> ExitCode {
         }
         STATE.with_borrow_mut(|s| s.as_mut().map(|s| UnhookWindowsHookEx(s.hook)));
     }
+    tray::remove();
     println!("Shutting down.");
     ExitCode::SUCCESS
 }

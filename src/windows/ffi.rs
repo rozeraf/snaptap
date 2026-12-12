@@ -137,6 +137,46 @@ pub const KEYEVENTF_SCANCODE: u32 = 0x8;
 pub const WM_TIMER: u32 = 0x113;
 pub const WM_WTSSESSION_CHANGE: u32 = 0x2B1;
 pub const WM_APP: u32 = 0x8000;
+pub const WM_LBUTTONUP: u32 = 0x202;
+pub const WM_RBUTTONUP: u32 = 0x205;
+pub const WM_NULL: u32 = 0;
+pub const WS_POPUP: u32 = 0x8000_0000;
+pub const IMAGE_ICON: u32 = 1;
+pub const LR_SHARED: u32 = 0x8000;
+pub const SM_CXSMICON: i32 = 49;
+pub const SM_CYSMICON: i32 = 50;
+pub const MF_CHECKED: u32 = 0x8;
+pub const MF_SEPARATOR: u32 = 0x800;
+pub const TPM_RIGHTBUTTON: u32 = 0x2;
+pub const TPM_RETURNCMD: u32 = 0x100;
+pub const MSGFLT_ALLOW: u32 = 1;
+pub const NIM_ADD: u32 = 0;
+pub const NIM_MODIFY: u32 = 1;
+pub const NIM_DELETE: u32 = 2;
+pub const NIF_MESSAGE: u32 = 1;
+pub const NIF_ICON: u32 = 2;
+pub const NIF_TIP: u32 = 4;
+
+/// NOTIFYICONDATAW
+#[repr(C)]
+pub struct NotifyIconData {
+    pub size: u32,
+    pub hwnd: Handle,
+    pub id: u32,
+    pub flags: u32,
+    pub callback: u32,
+    pub icon: Handle,
+    pub tip: [u16; 128],
+    pub state: u32,
+    pub state_mask: u32,
+    pub info: [u16; 256],
+    pub version: u32,
+    pub info_title: [u16; 64],
+    pub info_flags: u32,
+    pub guid: [u32; 4],
+    pub balloon_icon: Handle,
+}
+const _: () = assert!(size_of::<NotifyIconData>() == 976);
 pub const HWND_MESSAGE: Handle = -3;
 pub const NOTIFY_FOR_THIS_SESSION: u32 = 0;
 pub const WM_INPUT_DEVICE_CHANGE: u32 = 0xFE;
@@ -254,11 +294,44 @@ pub const REG_DWORD: u32 = 4;
 
 #[link(name = "user32")]
 unsafe extern "system" {
+    pub fn LoadImageW(
+        instance: Handle,
+        name: *const u16,
+        kind: u32,
+        w: i32,
+        h: i32,
+        flags: u32,
+    ) -> Handle;
+    pub fn GetSystemMetrics(index: i32) -> i32;
+    pub fn RegisterWindowMessageW(name: *const u16) -> u32;
+    pub fn ChangeWindowMessageFilterEx(
+        hwnd: Handle,
+        msg: u32,
+        action: u32,
+        info: *mut c_void,
+    ) -> i32;
+    pub fn CreatePopupMenu() -> Handle;
+    pub fn AppendMenuW(menu: Handle, flags: u32, id: usize, text: *const u16) -> i32;
+    pub fn SetMenuDefaultItem(menu: Handle, item: u32, by_pos: u32) -> i32;
+    pub fn TrackPopupMenu(
+        menu: Handle,
+        flags: u32,
+        x: i32,
+        y: i32,
+        reserved: i32,
+        hwnd: Handle,
+        rect: *const c_void,
+    ) -> i32;
+    pub fn DestroyMenu(menu: Handle) -> i32;
+    pub fn GetCursorPos(pt: *mut Point) -> i32;
+    pub fn SetForegroundWindow(hwnd: Handle) -> i32;
+    pub fn PostMessageW(hwnd: Handle, msg: u32, wparam: usize, lparam: isize) -> i32;
     pub fn MessageBoxW(hwnd: Handle, text: *const u16, caption: *const u16, kind: u32) -> i32;
 }
 
 #[link(name = "shell32")]
 unsafe extern "system" {
+    pub fn Shell_NotifyIconW(msg: u32, data: *const NotifyIconData) -> i32;
     pub fn ShellExecuteW(
         hwnd: Handle,
         verb: *const u16,

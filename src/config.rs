@@ -37,6 +37,13 @@ pub struct Config {
     /// User-given device names by "vendor:product" (the kernel's are often generic).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub names: BTreeMap<String, String>,
+    /// Show the tray icon (Windows only).
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub tray: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 pub fn path() -> PathBuf {
@@ -71,6 +78,7 @@ impl Default for Config {
             ],
             ignore: Vec::new(),
             names: BTreeMap::new(),
+            tray: true,
         }
     }
 }
@@ -193,6 +201,7 @@ mod tests {
                 .collect(),
             ignore: Vec::new(),
             names: BTreeMap::new(),
+            tray: true,
         }
     }
 
@@ -230,6 +239,7 @@ mod tests {
     fn old_config_without_ignore_loads() {
         let c: Config = serde_json::from_str(r#"{"pairs":[{"a":"KEY_A","b":"KEY_D"}]}"#).unwrap();
         assert!(c.ignore.is_empty());
+        assert!(c.tray);
     }
 
     #[test]

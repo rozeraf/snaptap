@@ -72,6 +72,9 @@
   .menu-item b { font-weight: 600; }
   .menu-item span { color: var(--muted); font-size: 12px; }
   .menu-item.danger b { color: var(--red); }
+  .menu-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 8px; font-weight: 600; cursor: pointer; }
+  .menu-row:hover { background: rgba(255, 255, 255, .05); }
+  .menu hr { margin: 6px 12px; border: 0; height: 1px; background: rgba(255, 255, 255, .07); }
 
   .btn {
     display: inline-flex; align-items: center; gap: 8px;
@@ -309,6 +312,10 @@
         <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
       </button>
       <div class="menu" id="menu" role="menu" hidden>
+        <div id="settings" hidden>
+          <label class="menu-row">Show the tray icon<button class="switch" id="set-tray" role="switch"></button></label>
+          <hr>
+        </div>
         <button class="menu-item danger" id="kill" role="menuitem">
           <b>Stop snaptap…</b>
           <span>Closes it completely. Keyboards go back to normal until you start it again.</span>
@@ -991,6 +998,7 @@ function applyState(s) {
   renderDevices();
   syncLayout();
   renderStatus();
+  renderSettings();
 }
 
 async function save(next) {
@@ -1026,6 +1034,17 @@ $("menu-btn").addEventListener("click", (e) => {
 document.addEventListener("click", (e) => {
   if (!$("menu").contains(e.target)) $("menu").hidden = true;
 });
+function setSwitch(id, on) {
+  $(id).classList.toggle("on", on);
+  $(id).setAttribute("aria-checked", on);
+}
+// Windows only: Linux has no tray icon, and systemd handles the rest there.
+function renderSettings() {
+  $("settings").hidden = state.os !== "windows";
+  setSwitch("set-tray", config?.tray !== false);
+}
+$("set-tray").addEventListener("click", () => save({ ...structuredClone(config), tray: config.tray === false }));
+
 $("kill").addEventListener("click", () => {
   $("menu").hidden = true;
   $("confirm").showModal();

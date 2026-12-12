@@ -242,9 +242,14 @@ fn app_browser() -> Option<PathBuf> {
 }
 
 /// Opens the web UI as an app window of a Chromium browser, else in the default browser.
+/// As admin it goes through Explorer, which can't pass --app but drops the admin rights.
 pub fn open_ui() {
     let url = web::url();
     println!("Web UI: {url}");
+    if is_admin() {
+        let _ = Command::new("explorer.exe").arg(&url).spawn();
+        return;
+    }
     if let Some(browser) = app_browser()
         && Command::new(&browser)
             .arg(format!("--app={url}"))
@@ -265,6 +270,17 @@ pub fn open_ui() {
             SW_SHOWNORMAL,
         )
     };
+}
+
+/// Opens the UI from the elevated daemon without handing its rights to the browser:
+/// Explorer starts what it is given as the signed-in user.
+pub fn open_ui_as_user() {
+    if is_admin() && is_installed() {
+        // The installed exe without arguments opens the UI.
+        let _ = Command::new("explorer.exe").arg(installed_exe()).spawn();
+    } else {
+        open_ui();
+    }
 }
 
 fn open() -> Result<(), String> {

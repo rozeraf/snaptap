@@ -9,6 +9,8 @@ mod install;
 #[cfg(windows)]
 mod raw;
 pub mod scancode;
+#[cfg(windows)]
+mod tray;
 
 #[cfg(windows)]
 pub use install::main;
