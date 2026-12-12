@@ -18,6 +18,7 @@ the old versions are on the [releases page](https://github.com/rozeraf/snaptap/r
 - **ui:** clearer controls, pick mode, undo, ISO layout
 - **ui:** pair counter, new-pair row, quieter device rows
 - **ui:** neutral colour scheme, aligned layout
+- **windows:** snap tap via low-level keyboard hook
 - **windows:** device list via Raw Input
 - **ui:** hide per-device switches where unsupported
 - **windows:** self-installing exe
