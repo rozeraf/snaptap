@@ -39,7 +39,10 @@ snaptap.exe uninstall
 
 - The tray icon is coloured while snap tap is on and grey while it is off. Click it to open the settings,
   right-click to switch snap tap or stop snaptap. Windows 11 hides new icons behind the `^` arrow; drag it out.
-- **⋯** in the settings: tray icon, start with Windows, stop, uninstall.
+- The settings open in a window of their own (with Edge, Chrome, Brave or Vivaldi; it remembers its place and size)
+  and work in any browser at <http://localhost:7878>.
+- **⋯** in the settings: tray icon, own window or default browser, start with Windows, stop, uninstall.
+- Snap tap stays on or off across restarts, the way you left it.
 - Snap tap applies to all keyboards at once: the hook can't tell them apart.
 
 Settings are in `C:\ProgramData\snaptap\config.json`, the log in `snaptap.log` next to it. Uninstalling keeps them.
@@ -102,7 +105,8 @@ The daemon serves it on <http://127.0.0.1:7878> (localhost only):
 
 - click two keys on the keyboard to pair them; in the list, click a key to change it, label or remove a pair (with undo);
 - ANSI and ISO layouts; QMK/VIA keyboards can show their own (see below);
-- the switch next to the status releases or re-grabs the keyboards without stopping the daemon;
+- the switch next to the status releases or re-grabs the keyboards without stopping the daemon, and is remembered
+  across restarts;
 - **⋯ → Stop snaptap** ends the daemon and the UI; it stays stopped until `sudo systemctl start snaptap` or reboot.
 
 Pairs are stored in `/etc/snaptap/config.json` (override with `SNAPTAP_CONFIG`).
