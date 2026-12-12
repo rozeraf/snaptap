@@ -41,6 +41,11 @@ jobs:
           cp "target/$WINDOWS/release/snaptap.exe" dist/snaptap-windows-x86_64.exe
           cd dist && sha256sum snaptap-* > SHA256SUMS && cat SHA256SUMS
 
+      - name: Try the Linux binary
+        run: |
+          sudo modprobe uinput || { sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe uinput; }
+          sudo python3 tests/linux_e2e.py dist/snaptap-linux-x86_64 || { sudo journalctl -u snaptap --no-pager; exit 1; }
+
       - uses: actions/upload-artifact@v7
         with:
           name: snaptap
