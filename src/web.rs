@@ -210,7 +210,8 @@ fn error(code: u16, msg: &str) -> Resp {
 fn state_json(s: &State) -> Value {
     // Only Linux can leave single devices out; a Windows keyboard hook can't tell devices apart.
     let per_device = cfg!(target_os = "linux");
-    json!({ "enabled": s.enabled, "devices": s.devices, "config": s.config, "per_device": per_device })
+    json!({ "enabled": s.enabled, "devices": s.devices, "config": s.config,
+        "per_device": per_device, "os": std::env::consts::OS })
 }
 
 fn header(req: &Request, name: &str) -> Option<String> {

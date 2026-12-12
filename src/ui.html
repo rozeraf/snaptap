@@ -303,8 +303,8 @@
       </button>
       <div class="menu" id="menu" role="menu" hidden>
         <button class="menu-item danger" id="kill" role="menuitem">
-          <b>Stop snaptap service…</b>
-          <span>Ends the daemon and this page. Keyboards go back to normal until the service is started again.</span>
+          <b>Stop snaptap…</b>
+          <span>Closes it completely. Keyboards go back to normal until you start it again.</span>
         </button>
       </div>
     </div>
@@ -347,17 +347,18 @@
 <div class="overlay" id="overlay" hidden>
   <div class="overlay-box">
     <h2>snaptap stopped</h2>
-    <p>The daemon and this UI are no longer running. Keyboards work normally.</p>
-    <code>sudo systemctl start snaptap</code>
+    <p>Keyboards work normally. To start it again:</p>
+    <p data-start-hint></p>
   </div>
 </div>
 
 <dialog id="confirm">
-  <h2>Stop the snaptap service?</h2>
-  <p>The daemon stops completely and this page goes offline. Keyboards return to normal until you run <code>sudo systemctl start snaptap</code> or reboot. To pause snap tap but keep the page, use the switch next to the status instead.</p>
+  <h2>Stop snaptap?</h2>
+  <p>Keyboards go back to normal and this page goes offline. To only pause snap tap, use the switch next to the status instead.</p>
+  <p>To start it again: <span data-start-hint></span></p>
   <div class="actions">
     <button class="btn" id="confirm-cancel">Cancel</button>
-    <button class="btn danger" id="confirm-kill">Stop service</button>
+    <button class="btn danger" id="confirm-kill">Stop</button>
   </div>
 </dialog>
 
@@ -877,7 +878,7 @@ function renderDevices() {
   if (!state.devices.length) {
     const li = document.createElement("li");
     li.className = "empty";
-    li.textContent = state.enabled ? "No keyboards found. Plug one in or check the service log." : "Snap tap is off. All keyboards work normally.";
+    li.textContent = state.enabled ? "No keyboards found. Plug one in." : "Snap tap is off. All keyboards work normally.";
     list.append(li);
     return;
   }
@@ -952,14 +953,22 @@ function renderStatus(error) {
   sw.classList.toggle("on", state.enabled);
   sw.setAttribute("aria-checked", state.enabled);
   sw.title = state.enabled
-    ? "Turn off: release all keyboards (the service and this page keep running)"
-    : "Turn on: grab keyboards and apply snap tap";
+    ? "Turn snap tap off: keys pass through as is, snaptap keeps running"
+    : "Turn snap tap on";
   const n = state.devices.filter((d) => d.grabbed).length;
   text.textContent = state.enabled ? "on · " + n + " keyboard" + (n === 1 ? "" : "s") : "off";
 }
 
 let lastConfigJson = "";
+function renderStartHints() {
+  const hint = state.os === "windows"
+    ? "open snaptap from the Start menu, or run snaptap.exe if you didn't install it."
+    : "<code>sudo systemctl start snaptap</code>";
+  for (const el of document.querySelectorAll("[data-start-hint]")) el.innerHTML = hint;
+}
+
 function applyState(s) {
+  if (state?.os !== s.os) { state = s; renderStartHints(); }
   state = s;
   const json = JSON.stringify(s.config);
   // Don't re-render pairs under the user's cursor while they edit a label.
@@ -994,7 +1003,7 @@ $("toggle").addEventListener("click", async () => {
   sw.disabled = true;
   try {
     applyState(await api("POST", state.enabled ? "/api/disable" : "/api/enable"));
-    // The daemon applies the change within ~100 ms; refresh to show grabbed devices.
+    // Applied within ~100 ms; refresh to show grabbed devices.
     setTimeout(refresh, 400);
   } catch (e) {
     toast(e.message);

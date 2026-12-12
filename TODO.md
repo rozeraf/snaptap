@@ -1,12 +1,5 @@
 # TODO
 
-## Баги
-
-- [ ] **Windows: после остановки показываются команды Linux.** В диалоге «Stop the snaptap service?»
-  и на экране после остановки написано `sudo systemctl start snaptap` (`src/ui.html`).
-  На Windows нужно «запусти snaptap из меню "Пуск"». Заодно проверить остальные тексты:
-  «service», «daemon», «service log», «release/grab keyboards».
-
 ## Windows
 
 - [ ] **Значок в трее.** Сейчас непонятно, работает ли snaptap. Значок показывает состояние
