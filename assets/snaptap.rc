@@ -1,3 +1,36 @@
 1 ICON "assets/snaptap.ico"
 2 ICON "assets/snaptap-off.ico"
 1 24 "assets/snaptap.manifest"
+
+// File properties, Task Manager, UAC prompt. build.rs passes the version from Cargo.toml.
+#define STR_(x) #x
+#define STR(x) STR_(x)
+#define VERSION STR(V_MAJOR.V_MINOR.V_PATCH)
+
+1 VERSIONINFO
+FILEVERSION V_MAJOR, V_MINOR, V_PATCH, 0
+PRODUCTVERSION V_MAJOR, V_MINOR, V_PATCH, 0
+FILEOS 0x40004 // VOS_NT_WINDOWS32
+FILETYPE 1 // VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0" // US English, Unicode
+    BEGIN
+      VALUE "CompanyName", "rozeraf"
+      // Windows shows this as the name of the program.
+      VALUE "FileDescription", "snaptap"
+      VALUE "FileVersion", VERSION
+      VALUE "InternalName", "snaptap"
+      VALUE "LegalCopyright", "Copyright (c) 2026 rozeraf. MIT License."
+      VALUE "OriginalFilename", "snaptap.exe"
+      VALUE "ProductName", "snaptap"
+      VALUE "ProductVersion", VERSION
+      VALUE "Comments", "Snap Tap for any keyboard. https://github.com/rozeraf/snaptap"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

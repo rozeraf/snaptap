@@ -705,6 +705,10 @@ fn write_uninstall_entry(exe: &Path) -> io::Result<()> {
     let result = (|| {
         reg_str(key, "DisplayName", "snaptap")?;
         reg_str(key, "DisplayVersion", env!("CARGO_PKG_VERSION"))?;
+        reg_str(key, "Publisher", "rozeraf")?;
+        reg_str(key, "URLInfoAbout", "https://github.com/rozeraf/snaptap")?;
+        let size = fs::metadata(exe)?.len().div_ceil(1024) as u32;
+        reg_set(key, "EstimatedSize", REG_DWORD, &size.to_le_bytes())?;
         reg_str(key, "DisplayIcon", &exe_s)?;
         if let Some(dir) = exe.parent() {
             reg_str(key, "InstallLocation", &dir.to_string_lossy())?;
