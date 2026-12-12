@@ -1,67 +1,67 @@
 # snaptap
 
-Kernel-level snap tap. Works with DirectInput and RawInput games — input is intercepted before any application sees it.
+Snap tap (SOCD, last key wins) for any keyboard, on Windows and Linux. One program, set up in the browser.
 
-> **Warning:** kernel-level input interception may trigger anti-cheat bans in some games.
-> Counter-Strike 2 (VAC + CS2 anti-cheat) is known to flag both Interception (Windows) and evdev-grab (Linux) tools.
-> Use at your own risk. Safe for games without kernel anti-cheat (e.g. most racing sims).
+> **Warning:** some games forbid this, whatever the implementation. Counter-Strike 2 bans snap tap and input
+> automation on its official servers, and anti-cheats can notice both the synthetic key events (Windows) and the
+> virtual keyboard (Linux). Use at your own risk.
 
 ## How it works
 
-When two opposing keys are held simultaneously, the older one is synthetically released and restored on key-up.
-Pairs are fully independent: holding `Up` does not affect `Left`/`Right` snap tap.
+When two opposing keys are held, the older one is released for the game and restored when the newer one goes up.
+Pairs are independent: holding `Up` does not affect `Left`/`Right`.
 
-Pairs: `A/D`, `W/S`, `Left/Right`, `Up/Down`.
+Default pairs: `A/D`, `W/S`, `Left/Right`, `Up/Down`. Change them in the web UI.
 
 ---
 
 ## Windows
 
-Uses the [Interception](https://github.com/oblitum/Interception/releases) driver — hooks into the keyboard driver stack below DirectInput/RawInput.
+A low-level keyboard hook plus `SendInput`: no driver, no DLL, no reboot. Games that read Raw Input get the
+resulting keys too. Tested on Windows 11, 64-bit.
 
-### Prerequisites
+### Install
 
-**Build machine (Linux)**
+Run `snaptap.exe` and pick the folder, autostart and a desktop shortcut, or run it without installing.
+It asks for admin rights because snap tap otherwise can't work in windows that run as administrator.
+To update, run the newer exe.
 
-- `mingw-w64-gcc` - linker for the Windows GNU target
-- Rust target `x86_64-pc-windows-gnu`
+The exe is not signed, so SmartScreen may warn about a downloaded copy.
+
+From a terminal:
+
+```cmd
+snaptap.exe install --dir D:\Apps\snaptap --desktop --no-autostart
+snaptap.exe uninstall
+```
+
+### Use
+
+- The tray icon is coloured while snap tap is on and grey while it is off. Click it to open the settings,
+  right-click to switch snap tap or stop snaptap. Windows 11 hides new icons behind the `^` arrow; drag it out.
+- **⋯** in the settings: tray icon, start with Windows, stop, uninstall.
+- Snap tap applies to all keyboards at once: the hook can't tell them apart.
+
+Settings are in `C:\ProgramData\snaptap\config.json`, the log in `snaptap.log` next to it. Uninstalling keeps them.
+
+### Problems
+
+- **The log says "Keyboard hook missed a key".** Windows dropped the hook for being too slow; snaptap puts it back.
+  If it repeats, some "tweaker" has probably lowered `LowLevelHooksTimeout` in `HKCU\Control Panel\Desktop`:
+  delete that value and sign in again.
+- **It works in Notepad but not in a game.** The game ignores synthetic key events. There is no way around that
+  without a driver.
+
+### Build
+
+On Arch Linux:
 
 ```zsh
 sudo pacman -S mingw-w64-gcc
 rustup target add x86_64-pc-windows-gnu
-```
-
-**Target machine (Windows)**
-
-- Interception driver installed and system rebooted
-- `interception.dll` next to `snaptap.exe`
-
-Install the driver (run as Administrator, then reboot):
-
-```cmd
-install-interception.exe /install
-```
-
-### Build
-
-```zsh
 cargo build --release --target x86_64-pc-windows-gnu
 # -> target/x86_64-pc-windows-gnu/release/snaptap.exe
 ```
-
-### Deploy
-
-```
-snaptap.exe
-interception.dll
-start.bat
-stop.bat
-```
-
-- `start.bat` - starts snaptap, adds to autostart via Task Scheduler (requires UAC prompt)
-- `stop.bat` - kills process, removes from autostart (requires UAC prompt)
-
-The process runs hidden (`--hidden` flag). No tray icon, no console window.
 
 ---
 
@@ -103,7 +103,7 @@ The daemon serves it on <http://127.0.0.1:7878> (localhost only):
 - click two keys on the keyboard to pair them; in the list, click a key to change it, label or remove a pair (with undo);
 - ANSI and ISO layouts; QMK/VIA keyboards can show their own (see below);
 - the switch next to the status releases or re-grabs the keyboards without stopping the daemon;
-- **⋯ → Stop snaptap service** ends the daemon and the UI; it stays stopped until `sudo systemctl start snaptap` or reboot.
+- **⋯ → Stop snaptap** ends the daemon and the UI; it stays stopped until `sudo systemctl start snaptap` or reboot.
 
 Pairs are stored in `/etc/snaptap/config.json` (override with `SNAPTAP_CONFIG`).
 After editing it by hand: `sudo systemctl reload snaptap`.
