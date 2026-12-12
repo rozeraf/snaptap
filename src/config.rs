@@ -43,6 +43,9 @@ pub struct Config {
     /// Show the tray icon (Windows only).
     #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
     pub tray: bool,
+    /// Open the UI in a window of its own instead of a browser tab (Windows only).
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub app_window: bool,
 }
 
 fn yes() -> bool {
@@ -83,6 +86,7 @@ impl Default for Config {
             names: BTreeMap::new(),
             enabled: true,
             tray: true,
+            app_window: true,
         }
     }
 }
@@ -207,6 +211,7 @@ mod tests {
             names: BTreeMap::new(),
             enabled: true,
             tray: true,
+            app_window: true,
         }
     }
 

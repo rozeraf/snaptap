@@ -118,6 +118,9 @@
   .grid > .card { display: flex; flex-direction: column; }
   .card-foot { margin: auto 0 0; padding-top: 14px; color: var(--muted); font-size: 12px; display: flex; gap: 8px; align-items: flex-start; }
   .card-foot svg { width: 15px; height: 15px; flex: none; margin-top: 1px; color: var(--green); }
+  .foot { margin: 20px 0 0; text-align: center; color: var(--muted); font-size: 12px; }
+  .foot a { color: var(--accent); text-decoration: none; }
+  .foot a:hover { text-decoration: underline; }
   @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } :root { --u: 36px; --gap: 4px; } }
 
   /* layout tabs */
@@ -316,6 +319,7 @@
       <div class="menu" id="menu" role="menu" hidden>
         <div id="settings" hidden>
           <label class="menu-row">Show the tray icon<button class="switch" id="set-tray" role="switch"></button></label>
+          <label class="menu-row">Open in its own window<button class="switch" id="set-window" role="switch" title="Off: opens in your default browser"></button></label>
           <label class="menu-row" id="row-autostart">Start with Windows<button class="switch" id="set-autostart" role="switch"></button></label>
           <hr>
         </div>
@@ -361,6 +365,7 @@
       <p class="card-foot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span id="devices-foot-text">Turning snap tap off for a device never blocks it: its keys just pass through as is.</span></p>
     </section>
   </div>
+  <p class="foot">These settings also work in any browser on this PC: <a href="http://localhost:7878/" target="_blank" rel="noopener">localhost:7878</a></p>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -1057,6 +1062,7 @@ function setSwitch(id, on) {
 function renderSettings() {
   $("settings").hidden = state.os !== "windows";
   setSwitch("set-tray", config?.tray !== false);
+  setSwitch("set-window", config?.app_window !== false);
   // null: not installed, so there is no autostart to change and nothing to uninstall.
   $("row-autostart").hidden = $("uninstall").hidden = state.autostart === null;
   setSwitch("set-autostart", !!state.autostart);
@@ -1089,6 +1095,11 @@ $("remove-ok").addEventListener("click", async () => {
   }
 });
 $("set-tray").addEventListener("click", () => save({ ...structuredClone(config), tray: config.tray === false }));
+$("set-window").addEventListener("click", () => {
+  const on = config.app_window === false;
+  save({ ...structuredClone(config), app_window: on });
+  toast(on ? "Next time it opens in its own window (needs Edge, Chrome, Brave or Vivaldi)." : "Next time it opens in your default browser.", "info");
+});
 
 $("kill").addEventListener("click", () => {
   $("menu").hidden = true;

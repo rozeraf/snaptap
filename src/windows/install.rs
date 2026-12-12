@@ -18,7 +18,8 @@ use std::{env, io, mem, ptr, thread};
 
 use super::ffi::*;
 use super::{hook, setup};
-use crate::{config, web};
+use crate::config::{self, Config};
+use crate::web;
 
 const USAGE: &str = "usage: snaptap [install | uninstall | open | run]
 
@@ -302,7 +303,8 @@ fn app_browser() -> Option<PathBuf> {
     })
 }
 
-/// Opens the web UI as an app window of a Chromium browser, else in the default browser.
+/// Opens the web UI as an app window of a Chromium browser, else (or if the user prefers
+/// it) in the default browser.
 /// As admin it goes through Explorer, which can't pass --app but drops the admin rights.
 pub fn open_ui() {
     let url = web::url();
@@ -311,7 +313,8 @@ pub fn open_ui() {
         let _ = Command::new("explorer.exe").arg(&url).spawn();
         return;
     }
-    if let Some(browser) = app_browser()
+    if Config::load(&config::path()).app_window
+        && let Some(browser) = app_browser()
         && Command::new(&browser)
             .arg(format!("--app={url}"))
             .spawn()
