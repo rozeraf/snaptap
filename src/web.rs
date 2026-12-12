@@ -480,6 +480,7 @@ mod tests {
         let ours = format!("Origin: http://127.0.0.1:{}\r\n", f.port);
         assert_eq!(request(&f, "POST", "/api/disable", None, &ours, "").0, 200);
         assert!(!f.shared.lock().config.enabled);
+        fs::remove_file(&f.path).unwrap();
     }
 
     #[test]

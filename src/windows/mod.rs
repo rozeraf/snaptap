@@ -13,6 +13,8 @@ pub mod scancode;
 mod setup;
 #[cfg(windows)]
 mod tray;
+#[cfg(windows)]
+mod window;
 
 #[cfg(windows)]
 pub use install::main;

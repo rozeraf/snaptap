@@ -152,6 +152,23 @@ pub const MF_SEPARATOR: u32 = 0x800;
 pub const TPM_RIGHTBUTTON: u32 = 0x2;
 pub const TPM_RETURNCMD: u32 = 0x100;
 pub const MSGFLT_ALLOW: u32 = 1;
+/// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+pub const DPI_PER_MONITOR_V2: Handle = -4;
+pub const SW_SHOWMINIMIZED: u32 = 2;
+pub const SW_SHOWMAXIMIZED: u32 = 3;
+pub const WPF_ASYNCWINDOWPLACEMENT: u32 = 4;
+
+/// WINDOWPLACEMENT
+#[repr(C)]
+pub struct WindowPlacement {
+    pub len: u32,
+    pub flags: u32,
+    pub show: u32,
+    pub min: Point,
+    pub max: Point,
+    pub normal: [i32; 4],
+}
+
 pub const NIM_ADD: u32 = 0;
 pub const NIM_MODIFY: u32 = 1;
 pub const NIM_DELETE: u32 = 2;
@@ -382,6 +399,12 @@ unsafe extern "system" {
         action: u32,
         info: *mut c_void,
     ) -> i32;
+    pub fn SetThreadDpiAwarenessContext(context: Handle) -> Handle;
+    pub fn FindWindowW(class: *const u16, title: *const u16) -> Handle;
+    pub fn IsWindow(hwnd: Handle) -> i32;
+    pub fn IsWindowVisible(hwnd: Handle) -> i32;
+    pub fn GetWindowPlacement(hwnd: Handle, p: *mut WindowPlacement) -> i32;
+    pub fn SetWindowPlacement(hwnd: Handle, p: *const WindowPlacement) -> i32;
     pub fn CreatePopupMenu() -> Handle;
     pub fn AppendMenuW(menu: Handle, flags: u32, id: usize, text: *const u16) -> i32;
     pub fn SetMenuDefaultItem(menu: Handle, item: u32, by_pos: u32) -> i32;

@@ -2,14 +2,16 @@
 //!
 //! It lives on its own thread: Explorer can be slow to answer, and an open menu
 //! runs its own message loop, neither of which may hold up the keyboard hook.
+//! The same thread keeps the place of the UI's window, see window.rs.
 
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::{mem, ptr, thread};
 
 use super::ffi::*;
 use super::install;
+use super::window::Tracker;
 use crate::web::Shared;
 
 const WM_TRAY: u32 = WM_APP + 2;
@@ -27,6 +29,7 @@ thread_local! {
     static SHARED: OnceCell<Arc<Shared>> = const { OnceCell::new() };
     /// The on/off state the icon shows; None while there is no icon.
     static SHOWN: Cell<Option<bool>> = const { Cell::new(None) };
+    static TRACKER: RefCell<Tracker> = RefCell::new(Tracker::new());
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -49,6 +52,8 @@ fn run() {
     let class = wide("snaptap-tray");
     // SAFETY: plain Win32 calls; class and wc outlive them.
     unsafe {
+        // Real coordinates on every monitor, for window.rs.
+        SetThreadDpiAwarenessContext(DPI_PER_MONITOR_V2);
         let instance = GetModuleHandleW(ptr::null());
         let mut wc: WndClass = mem::zeroed();
         wc.wndproc = Some(wnd_proc);
@@ -82,7 +87,7 @@ fn run() {
             ChangeWindowMessageFilterEx(hwnd, msg, MSGFLT_ALLOW, ptr::null_mut());
         }
         sync(hwnd);
-        SetTimer(hwnd, 1, 250, ptr::null());
+        SetTimer(hwnd, 1, 100, ptr::null());
         let mut msg: Msg = mem::zeroed();
         while GetMessageW(&mut msg, 0, 0, 0) > 0 {
             DispatchMessageW(&msg);
@@ -189,7 +194,15 @@ fn menu(hwnd: Handle) {
 
 unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam: isize) -> isize {
     match msg {
-        WM_TIMER => sync(hwnd),
+        WM_TIMER => {
+            sync(hwnd);
+            TRACKER.with(|t| {
+                // Busy only if a system call in tick() let this message in.
+                if let Ok(mut t) = t.try_borrow_mut() {
+                    t.tick();
+                }
+            });
+        }
         WM_TRAY => match lparam as u32 {
             WM_LBUTTONUP => install::open_ui_as_user(),
             WM_RBUTTONUP => menu(hwnd),
