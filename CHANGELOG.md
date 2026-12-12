@@ -36,6 +36,7 @@ the old versions are on the [releases page](https://github.com/rozeraf/snaptap/r
 - **linux:** tray icon, app window, autostart and uninstall in the UI
 - Russian and English
 - **ui:** warn about games that forbid snap tap or have an anti-cheat
+- **windows:** file properties, publisher and size in Installed apps
 
 ### Fixed
 
