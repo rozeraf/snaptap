@@ -134,6 +134,14 @@
   .foot a:hover { text-decoration: underline; }
   @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } :root { --u: 36px; --gap: 4px; } }
 
+  .risk {
+    display: flex; gap: 12px; align-items: flex-start; margin: 0 0 18px; padding: 12px 16px; border-radius: 10px;
+    background: color-mix(in srgb, var(--amber) 9%, var(--panel)); color: #cfc6b0; font-size: 13px;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 28%, transparent);
+  }
+  .risk svg { width: 20px; height: 20px; flex: none; color: var(--amber); }
+  .risk b { color: var(--amber); font-weight: 600; }
+
   /* layout tabs */
   .tabs { display: flex; gap: 2px; margin-left: auto; padding: 3px; border-radius: 10px; background: #0e0f12; box-shadow: var(--well); }
   .tab {
@@ -352,6 +360,11 @@
     </div>
   </header>
 
+  <p class="risk" role="note">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5L2.5 20h19z"/><path d="M12 10v4.5M12 17.2v.1"/></svg>
+    <span><b>You can get kicked or banned.</b> Counter-Strike 2 forbids snap tap on its official servers. Other games with an anti-cheat, above all a kernel-level one (Vanguard, FACEIT, EAC, BattlEye), may detect it too. Stop snaptap completely before playing them: ⋯ → Stop snaptap.</span>
+  </p>
+
   <section class="card">
     <div class="card-head">
       <h2>Keyboard</h2>
@@ -419,6 +432,9 @@
 
 // Russian by English text. {0}, {1} are filled in by t().
 const RU = {
+  "You can get kicked or banned.": "Можно получить кик или бан.",
+  "Counter-Strike 2 forbids snap tap on its official servers. Other games with an anti-cheat, above all a kernel-level one (Vanguard, FACEIT, EAC, BattlEye), may detect it too. Stop snaptap completely before playing them: ⋯ → Stop snaptap.":
+    "Counter-Strike 2 запрещает snap tap на официальных серверах. Другие игры с античитом, особенно уровня ядра (Vanguard, FACEIT, EAC, BattlEye), тоже могут его обнаружить. Перед такими играми полностью остановите snaptap: ⋯ → «Остановить snaptap».",
   "connecting…": "подключение…",
   "disconnected": "нет связи",
   "off": "выключен",
