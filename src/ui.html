@@ -1082,7 +1082,7 @@ $("set-autostart").addEventListener("click", async () => {
   sw.disabled = false;
 });
 
-// The uninstaller closes the app window; a browser tab turns into "removed" instead.
+// The app window closes once snaptap is gone; a browser tab turns into "removed" instead.
 let removing = false;
 $("uninstall").addEventListener("click", () => {
   $("menu").hidden = true;
@@ -1169,6 +1169,7 @@ async function refresh() {
       $("overlay-title").textContent = "snaptap removed";
       $("overlay-text").textContent = "Keyboards work normally. You can close this page.";
       $("overlay").hidden = false;
+      if (matchMedia("(display-mode: standalone)").matches) window.close();
     }
   }
 }
