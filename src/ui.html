@@ -152,9 +152,13 @@
   .tab.on { background: linear-gradient(#2a2b32, #222329); box-shadow: var(--raised); color: var(--text); }
   .badge { font-size: 10px; font-weight: 700; letter-spacing: .04em; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
 
-  /* pick banner */
+  /* the legend, replaced by the banner while picking keys; same place, so nothing moves */
+  .under-kbd { display: grid; align-items: center; margin-top: 10px; }
+  .under-kbd > * { grid-area: 1 / 1; transition: opacity .18s, transform .18s, visibility .18s; }
+  .under-kbd:has(.banner.show) .legend { opacity: 0; visibility: hidden; }
+  .banner:not(.show) { opacity: 0; visibility: hidden; transform: translateY(6px); }
   .banner {
-    display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 10px 12px 10px 16px;
+    display: flex; align-items: center; gap: 12px; padding: 7px 8px 7px 16px;
     border-radius: 10px; background: color-mix(in srgb, var(--c, var(--accent)) 14%, var(--panel));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--accent)) 30%, transparent);
   }
@@ -206,7 +210,7 @@
     background: color-mix(in srgb, var(--c, var(--accent)) 22%, var(--panel)); color: var(--c, var(--accent));
     border: 2px dashed var(--c, var(--accent)); box-shadow: none; transition: none;
   }
-  .legend { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px 24px; margin-top: 16px; color: var(--muted); font-size: 12px; }
+  .legend { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px 24px; color: var(--muted); font-size: 12px; }
   .legend span { display: inline-flex; align-items: center; gap: 8px; line-height: 22px; }
   .legend i { display: block; flex: none; width: 14px; height: 14px; border-radius: 4px; }
   .legend .l-pair {
@@ -371,15 +375,17 @@
       <p class="hint">Click two keys to pair them. Press keys to see them live.</p>
       <div class="tabs" id="tabs"></div>
     </div>
-    <div class="banner" id="banner" hidden>
-      <span class="text" id="banner-text"></span>
-      <button class="btn small" id="banner-cancel">Cancel</button>
-    </div>
     <div class="kbd-scroll"><div class="kbd" id="kbd"></div></div>
+    <div class="under-kbd">
     <div class="legend">
       <span><i class="l-pair">A<small>D</small></i>paired: same colour as its opposing key, shown in the corner</span>
       <span><i class="l-down"></i>pressed</span>
       <span><i class="l-sup"></i>held, but released by snap tap because its opposing key was pressed later</span>
+    </div>
+    <div class="banner" id="banner">
+      <span class="text" id="banner-text"></span>
+      <button class="btn small" id="banner-cancel">Cancel</button>
+    </div>
     </div>
     <div class="via-bar" id="via-bar" hidden></div>
   </section>
@@ -872,7 +878,7 @@ function renderKeys() {
     }
   });
   const banner = $("banner");
-  banner.hidden = !pick;
+  banner.classList.toggle("show", !!pick);
   if (pick) {
     banner.style.setProperty("--c", pickColor());
     const text = $("banner-text");
