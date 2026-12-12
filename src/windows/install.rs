@@ -172,16 +172,16 @@ fn wait_for(want_open: bool, timeout: Duration) -> bool {
 }
 
 /// Runs a console program without flashing a window.
-fn run_hidden(program: &str, args: &[&str]) -> Result<(), String> {
+fn run_hidden(program: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = Command::new(program)
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("{program}: {e}"))?;
     if out.status.success() {
-        return Ok(());
+        return Ok(out.stdout);
     }
-    let msg = String::from_utf8_lossy(if out.stderr.is_empty() {
+    let msg = from_oem(if out.stderr.is_empty() {
         &out.stdout
     } else {
         &out.stderr
@@ -332,19 +332,45 @@ fn current_user() -> String {
     }
 }
 
-/// Ends a running snaptap so its exe can be replaced or removed.
+/// Ends a running snaptap so its exe can be replaced or removed. Asked nicely first:
+/// ending the task would leave its tray icon behind.
 fn stop_running() {
-    let _ = run_hidden("schtasks", &["/End", "/TN", TASK]);
-    if port_open()
-        && let Ok(mut s) = TcpStream::connect(web::ADDR)
-    {
+    if let Ok(mut s) = TcpStream::connect(web::ADDR) {
         let _ = write!(
             s,
             "POST /api/kill HTTP/1.1\r\nHost: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
             web::ADDR
         );
     }
-    wait_for(false, Duration::from_secs(5));
+    if !wait_for(false, Duration::from_secs(5)) {
+        let _ = run_hidden("schtasks", &["/End", "/TN", TASK]);
+        wait_for(false, Duration::from_secs(5));
+    }
+}
+
+/// Whether snaptap starts at logon; None when it isn't installed.
+pub fn autostart() -> Option<bool> {
+    if !is_installed() {
+        return None;
+    }
+    let xml = run_hidden("schtasks", &["/Query", "/TN", TASK, "/XML"]).unwrap_or_default();
+    // ASCII is enough here; dropping NULs copes with UTF-16 output.
+    let xml: Vec<u8> = xml.into_iter().filter(|&b| b != 0).collect();
+    Some(super::starts_at_logon(&String::from_utf8_lossy(&xml)))
+}
+
+/// Switches the task's logon trigger. The task itself stays enabled: the shortcut runs it.
+pub fn set_autostart(on: bool) -> Result<(), String> {
+    create_task(&current_exe()?, &current_user(), on)
+}
+
+/// Starts the uninstaller as a separate process, which stops this one.
+pub fn spawn_uninstall() -> Result<(), String> {
+    Command::new(current_exe()?)
+        .arg("uninstall")
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("Cannot start the uninstaller: {e}"))
 }
 
 fn install(user: Option<String>) -> Result<(), String> {
@@ -369,7 +395,7 @@ fn install(user: Option<String>) -> Result<(), String> {
     if !same_path(&src, &exe) {
         copy_exe(&src, &exe)?;
     }
-    create_task(&exe, &user)?;
+    create_task(&exe, &user, true)?;
     create_shortcut(&exe)?;
     write_uninstall_entry(&exe).map_err(|e| format!("Cannot register in Installed apps: {e}"))?;
     run_hidden("schtasks", &["/Run", "/TN", TASK])?;
@@ -411,7 +437,7 @@ fn xml_escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn task_xml(exe: &Path, user: &str) -> String {
+fn task_xml(exe: &Path, user: &str, autostart: bool) -> String {
     let (exe, user) = (xml_escape(&exe.to_string_lossy()), xml_escape(user));
     // Settings that schtasks flags can't change: no 72 h time limit, keep running on
     // battery, normal priority (tasks default to below normal), one instance.
@@ -419,7 +445,7 @@ fn task_xml(exe: &Path, user: &str) -> String {
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>snaptap: snap tap for keyboards</Description></RegistrationInfo>
-  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId></LogonTrigger></Triggers>
+  <Triggers><LogonTrigger><Enabled>{autostart}</Enabled><UserId>{user}</UserId></LogonTrigger></Triggers>
   <Principals>
     <Principal id="Author">
       <UserId>{user}</UserId>
@@ -440,12 +466,13 @@ fn task_xml(exe: &Path, user: &str) -> String {
     )
 }
 
-fn create_task(exe: &Path, user: &str) -> Result<(), String> {
-    let path = env::temp_dir().join("snaptap-task.xml");
+fn create_task(exe: &Path, user: &str, autostart: bool) -> Result<(), String> {
+    // Next to the exe, not in the user's temp folder, where any program could swap it.
+    let path = exe.with_file_name("task.xml");
     // schtasks wants the XML in UTF-16 when it says so.
     let bytes: Vec<u8> = [0xFEFFu16]
         .into_iter()
-        .chain(task_xml(exe, user).encode_utf16())
+        .chain(task_xml(exe, user, autostart).encode_utf16())
         .flat_map(u16::to_le_bytes)
         .collect();
     File::create(&path)
@@ -463,7 +490,7 @@ fn create_task(exe: &Path, user: &str) -> Result<(), String> {
         ],
     );
     let _ = fs::remove_file(&path);
-    result
+    result.map(drop)
 }
 
 fn shortcut_path() -> PathBuf {
@@ -486,6 +513,7 @@ fn create_shortcut(exe: &Path) -> Result<(), String> {
         "powershell",
         &["-NoProfile", "-NonInteractive", "-Command", &script],
     )
+    .map(drop)
 }
 
 fn reg_set(key: Handle, name: &str, kind: u32, data: &[u8]) -> io::Result<()> {
@@ -562,22 +590,6 @@ fn uninstall() -> Result<(), String> {
     // SAFETY: plain call with a valid string.
     unsafe { RegDeleteKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), KEY_WOW64_64KEY, 0) };
 
-    let exe = installed_exe();
-    let dir = install_dir();
-    if is_installed() {
-        // A running exe can't delete itself: let cmd do it once this process has exited.
-        let _ = Command::new("cmd")
-            .raw_arg(format!(
-                "/c ping -n 3 127.0.0.1 >nul & del /f /q \"{}\" & rmdir \"{}\"",
-                exe.display(),
-                dir.display()
-            ))
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
-    } else {
-        let _ = fs::remove_file(&exe);
-        let _ = fs::remove_dir(&dir);
-    }
     report(
         &format!(
             "snaptap is removed. Its settings stay in {}.",
@@ -587,5 +599,24 @@ fn uninstall() -> Result<(), String> {
         ),
         false,
     );
+    let exe = installed_exe();
+    let dir = install_dir();
+    if is_installed() {
+        // A running exe can't delete itself: cmd retries until this process has exited.
+        // After the message, which may stay open for any length of time.
+        let _ = Command::new("cmd")
+            .raw_arg(format!(
+                "/c for /l %i in (1,1,30) do @(del /f /q \"{0}\" 2>nul & \
+                 if exist \"{0}\" (ping -n 2 127.0.0.1 >nul) else (rmdir \"{1}\" & exit))",
+                exe.display(),
+                dir.display()
+            ))
+            .current_dir(env::temp_dir())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    } else {
+        let _ = fs::remove_file(&exe);
+        let _ = fs::remove_dir(&dir);
+    }
     Ok(())
 }

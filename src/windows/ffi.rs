@@ -237,6 +237,14 @@ unsafe extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> Handle;
     pub fn GetCurrentThreadId() -> u32;
     pub fn AttachConsole(pid: u32) -> i32;
+    pub fn MultiByteToWideChar(
+        codepage: u32,
+        flags: u32,
+        src: *const u8,
+        src_len: i32,
+        dst: *mut u16,
+        dst_len: i32,
+    ) -> i32;
     pub fn SetStdHandle(which: u32, h: Handle) -> i32;
     pub fn WaitForSingleObject(h: Handle, ms: u32) -> u32;
     pub fn GetExitCodeProcess(h: Handle, code: *mut u32) -> i32;
@@ -273,6 +281,7 @@ pub struct ShellExecuteInfo {
 }
 
 pub const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+pub const CP_OEMCP: u32 = 1;
 pub const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
 pub const STD_ERROR_HANDLE: u32 = -12i32 as u32;
 pub const INFINITE: u32 = u32::MAX;
@@ -390,6 +399,23 @@ unsafe extern "system" {
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
+}
+
+/// Console programs print in the OEM code page (866 on Russian Windows).
+pub fn from_oem(s: &[u8]) -> String {
+    let mut buf = vec![0u16; s.len()];
+    // SAFETY: buf has room for one UTF-16 unit per byte, the most an OEM code page needs.
+    let n = unsafe {
+        MultiByteToWideChar(
+            CP_OEMCP,
+            0,
+            s.as_ptr(),
+            s.len() as i32,
+            buf.as_mut_ptr(),
+            buf.len() as i32,
+        )
+    };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
 pub fn from_wide(s: &[u16]) -> String {

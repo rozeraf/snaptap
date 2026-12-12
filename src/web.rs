@@ -12,6 +12,8 @@ use crate::config::Config;
 use crate::keys;
 #[cfg(target_os = "linux")]
 use crate::linux::via;
+#[cfg(windows)]
+use crate::windows::install;
 
 pub const ADDR: &str = "127.0.0.1:7878";
 const MAX_BODY: u64 = 64 * 1024;
@@ -42,6 +44,8 @@ pub struct State {
     pub config: Config,
     pub config_rev: u64,
     pub devices: Vec<DeviceInfo>,
+    /// Starts at logon; None where the UI can't change it (Linux, not installed).
+    pub autostart: Option<bool>,
 }
 
 impl State {
@@ -72,6 +76,7 @@ impl Shared {
                 config,
                 config_rev: 0,
                 devices: Vec::new(),
+                autostart: None,
             }),
             live: Mutex::new(Live {
                 seq: 0,
@@ -212,7 +217,7 @@ fn state_json(s: &State) -> Value {
     // Only Linux can leave single devices out; a Windows keyboard hook can't tell devices apart.
     let per_device = cfg!(target_os = "linux");
     json!({ "enabled": s.enabled, "devices": s.devices, "config": s.config,
-        "per_device": per_device, "os": std::env::consts::OS })
+        "per_device": per_device, "os": std::env::consts::OS, "autostart": s.autostart })
 }
 
 fn header(req: &Request, name: &str) -> Option<String> {
@@ -261,6 +266,15 @@ fn handle(req: &mut Request, shared: &Shared, config_path: &Path, hosts: &[Strin
         (Method::Put, "/api/config") => put_config(req, shared, config_path),
         (Method::Post, "/api/enable") => set_enabled(shared, true),
         (Method::Post, "/api/disable") => set_enabled(shared, false),
+        #[cfg(windows)]
+        (Method::Post, "/api/autostart/on") => set_autostart(shared, true),
+        #[cfg(windows)]
+        (Method::Post, "/api/autostart/off") => set_autostart(shared, false),
+        #[cfg(windows)]
+        (Method::Post, "/api/uninstall") => match install::spawn_uninstall() {
+            Ok(()) => json_resp(200, &json!({ "ok": true })),
+            Err(e) => error(500, &e),
+        },
         (Method::Post, "/api/kill") => {
             return Outcome::Kill(json_resp(200, &json!({ "ok": true })));
         }
@@ -292,6 +306,16 @@ fn via_keymap(query: &str) -> Resp {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => error(404, &e.to_string()),
         Err(e) => error(502, &format!("reading the keymap failed: {e}")),
     }
+}
+
+#[cfg(windows)]
+fn set_autostart(shared: &Shared, on: bool) -> Resp {
+    if let Err(e) = install::set_autostart(on) {
+        return error(500, &format!("cannot change autostart: {e}"));
+    }
+    let mut s = shared.lock();
+    s.autostart = Some(on);
+    json_resp(200, &state_json(&s))
 }
 
 fn set_enabled(shared: &Shared, enabled: bool) -> Resp {

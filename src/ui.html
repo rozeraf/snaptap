@@ -314,11 +314,16 @@
       <div class="menu" id="menu" role="menu" hidden>
         <div id="settings" hidden>
           <label class="menu-row">Show the tray icon<button class="switch" id="set-tray" role="switch"></button></label>
+          <label class="menu-row" id="row-autostart">Start with Windows<button class="switch" id="set-autostart" role="switch"></button></label>
           <hr>
         </div>
         <button class="menu-item danger" id="kill" role="menuitem">
           <b>Stop snaptap…</b>
           <span>Closes it completely. Keyboards go back to normal until you start it again.</span>
+        </button>
+        <button class="menu-item danger" id="uninstall" role="menuitem" hidden>
+          <b>Uninstall snaptap…</b>
+          <span>Removes the program from this PC, keeps your pairs.</span>
         </button>
       </div>
     </div>
@@ -360,9 +365,8 @@
 
 <div class="overlay" id="overlay" hidden>
   <div class="overlay-box">
-    <h2>snaptap stopped</h2>
-    <p>Keyboards work normally. To start it again:</p>
-    <p data-start-hint></p>
+    <h2 id="overlay-title">snaptap stopped</h2>
+    <p id="overlay-text">Keyboards work normally. To start it again: <span data-start-hint></span></p>
   </div>
 </div>
 
@@ -373,6 +377,15 @@
   <div class="actions">
     <button class="btn" id="confirm-cancel">Cancel</button>
     <button class="btn danger" id="confirm-kill">Stop</button>
+  </div>
+</dialog>
+
+<dialog id="confirm-remove">
+  <h2>Uninstall snaptap?</h2>
+  <p>It stops and is removed from this PC together with its shortcuts and autostart. Your pairs and device names are kept in case you install it again.</p>
+  <div class="actions">
+    <button class="btn" id="remove-cancel">Cancel</button>
+    <button class="btn danger" id="remove-ok">Uninstall</button>
   </div>
 </dialog>
 
@@ -1042,7 +1055,37 @@ function setSwitch(id, on) {
 function renderSettings() {
   $("settings").hidden = state.os !== "windows";
   setSwitch("set-tray", config?.tray !== false);
+  // null: not installed, so there is no autostart to change and nothing to uninstall.
+  $("row-autostart").hidden = $("uninstall").hidden = state.autostart === null;
+  setSwitch("set-autostart", !!state.autostart);
 }
+$("set-autostart").addEventListener("click", async () => {
+  const sw = $("set-autostart");
+  sw.disabled = true;
+  try {
+    applyState(await api("POST", "/api/autostart/" + (state.autostart ? "off" : "on")));
+  } catch (e) {
+    toast(e.message);
+  }
+  sw.disabled = false;
+});
+
+let removing = false;     // the page turns into "removed" once snaptap goes away
+$("uninstall").addEventListener("click", () => {
+  $("menu").hidden = true;
+  $("confirm-remove").showModal();
+});
+$("remove-cancel").addEventListener("click", () => $("confirm-remove").close());
+$("remove-ok").addEventListener("click", async () => {
+  $("confirm-remove").close();
+  try {
+    await api("POST", "/api/uninstall");
+    removing = true;
+    toast("Uninstalling…", "info");
+  } catch (e) {
+    toast(e.message);
+  }
+});
 $("set-tray").addEventListener("click", () => save({ ...structuredClone(config), tray: config.tray === false }));
 
 $("kill").addEventListener("click", () => {
@@ -1101,6 +1144,13 @@ async function refresh() {
     applyState(await api("GET", "/api/state"));
   } catch {
     renderStatus(true);
+    if (removing) {
+      killed = true;
+      live?.close();
+      $("overlay-title").textContent = "snaptap removed";
+      $("overlay-text").textContent = "Keyboards work normally. You can close this page.";
+      $("overlay").hidden = false;
+    }
   }
 }
 

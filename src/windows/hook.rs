@@ -10,10 +10,10 @@ use std::cell::RefCell;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use std::{io, mem, ptr};
+use std::{io, mem, ptr, thread};
 
 use super::ffi::*;
-use super::install::open_ui;
+use super::install::{self, open_ui};
 use super::raw;
 use super::scancode::{self, Decision, Filter};
 use super::tray;
@@ -306,6 +306,12 @@ pub fn run(interactive: bool) -> ExitCode {
     // SAFETY: plain Win32 calls on this thread.
     let (instance, thread) = unsafe { (GetModuleHandleW(ptr::null()), GetCurrentThreadId()) };
     tray::spawn(shared.clone());
+    // schtasks takes a while; don't delay the hook for it.
+    let s = shared.clone();
+    thread::spawn(move || {
+        let autostart = install::autostart();
+        s.lock().autostart = autostart;
+    });
     STATE.set(Some(State {
         shared,
         thread,

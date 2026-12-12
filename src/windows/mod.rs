@@ -5,7 +5,7 @@ mod ffi;
 #[cfg(windows)]
 mod hook;
 #[cfg(windows)]
-mod install;
+pub mod install;
 #[cfg(windows)]
 mod raw;
 pub mod scancode;
@@ -28,9 +28,30 @@ pub fn device_id(path: &str) -> Option<String> {
     Some(format!("{}:{}", hex("VID_")?, hex("PID_")?))
 }
 
+/// Whether the scheduled task, as XML from schtasks, starts at logon.
+pub fn starts_at_logon(task_xml: &str) -> bool {
+    task_xml
+        .split_once("<LogonTrigger")
+        .and_then(|(_, rest)| rest.split_once("</LogonTrigger>"))
+        .is_some_and(|(trigger, _)| !trigger.contains("<Enabled>false</Enabled>"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logon_trigger_state() {
+        let task =
+            |t: &str| format!("<Task><Triggers>{t}</Triggers><Enabled>false</Enabled></Task>");
+        let on = "<LogonTrigger><Enabled>true</Enabled><UserId>a</UserId></LogonTrigger>";
+        assert!(starts_at_logon(&task(on)));
+        assert!(starts_at_logon(&task(
+            "<LogonTrigger><UserId>a</UserId></LogonTrigger>"
+        )));
+        assert!(!starts_at_logon(&task(&on.replace("true", "false"))));
+        assert!(!starts_at_logon(&task("")));
+    }
 
     #[test]
     fn device_id_from_path() {
