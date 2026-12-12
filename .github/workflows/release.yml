@@ -56,18 +56,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          files="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
           {
-            echo "**Windows:** download [snaptap-windows-x86_64.exe]($url/releases/download/$GITHUB_REF_NAME/snaptap-windows-x86_64.exe) and run it."
-            echo "SmartScreen may warn because it is not signed: *More info → Run anyway*."
+            echo "**Windows:** скачайте [snaptap-windows-x86_64.exe]($files/snaptap-windows-x86_64.exe) и запустите."
+            echo "Файл не подписан, поэтому SmartScreen может предупредить: *Подробнее → Выполнить в любом случае*."
             echo
             echo "**Linux** (x86-64, systemd):"
             echo '```sh'
-            echo "curl -fLo snaptap $url/releases/download/$GITHUB_REF_NAME/snaptap-linux-x86_64"
+            echo "curl -fLo snaptap $files/snaptap-linux-x86_64"
             echo "chmod +x snaptap"
             echo "sudo ./snaptap install"
             echo '```'
-            echo "To update, do the same; your settings stay."
+            echo "Обновление ставится так же, настройки сохраняются. · To update, do the same; your settings stay."
+            echo "English: [README_en.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README_en.md)"
+            echo
             awk -v v="## ${GITHUB_REF_NAME#v} " 'index($0, v) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md
           } > notes.md
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest --title "snaptap ${GITHUB_REF_NAME#v}" --notes-file notes.md

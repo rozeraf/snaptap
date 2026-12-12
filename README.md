@@ -1,41 +1,45 @@
+<p align="right"><b>Русский</b> · <a href="README_en.md">English</a></p>
 <p align="center"><img src="assets/snaptap.svg" width="96" alt=""></p>
 <h1 align="center">snaptap</h1>
-<p align="center">Snap tap (SOCD, last key wins) for any keyboard, on Windows and Linux.<br>One small program, set up in the browser.</p>
+<p align="center">Snap Tap для любой клавиатуры на Windows и Linux: работает клавиша, нажатая последней.<br>Одна маленькая программа, настройка в браузере.</p>
 <p align="center">
-  <a href="https://github.com/rozeraf/snaptap/releases/latest/download/snaptap-windows-x86_64.exe"><b>Download for Windows</b></a> ·
-  <a href="#linux"><b>Install on Linux</b></a> ·
-  <a href="https://github.com/rozeraf/snaptap/releases">All releases</a> ·
-  <a href="CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/rozeraf/snaptap/releases/latest/download/snaptap-windows-x86_64.exe"><b>Скачать для Windows</b></a> ·
+  <a href="#linux"><b>Установить на Linux</b></a> ·
+  <a href="https://github.com/rozeraf/snaptap/releases">Все версии</a> ·
+  <a href="CHANGELOG.md">Список изменений</a>
 </p>
 
-![The settings: a keyboard with coloured key pairs, the list of pairs and the devices](assets/screenshot.png)
+![Настройки: клавиатура с цветными парами клавиш, список пар и устройства](assets/screenshot.png)
 
-Hold `A`, press `D`: `A` is released for the game at once, without you lifting the finger. Let go of `D` and `A` is
-back. Pairs are independent, so `W`/`S` doesn't affect `A`/`D`.
+Зажмите `A` и нажмите `D`: для игры `A` сразу отпускается, хотя палец всё ещё на ней. Отпустите `D`, и `A` снова
+нажата. Пары независимы: `W`/`S` не влияет на `A`/`D`.
 
-- Works with any keyboard; no special hardware or firmware.
-- `A/D`, `W/S` and the arrow keys are paired from the start. Click two keys to pair any others.
-- Shows live what you hold and what the game sees.
-- Tray icon, autostart, clean uninstall.
+- Работает с любой клавиатурой, особое железо и прошивка не нужны.
+- `A/D`, `W/S` и стрелки связаны сразу. Чтобы добавить другую пару, щёлкните две клавиши.
+- Видно вживую, что вы держите и что получает игра.
+- Значок в трее, автозапуск, чистое удаление.
+- На русском и английском.
 
-> **Warning:** some games forbid this, whatever the implementation. Counter-Strike 2 bans snap tap and input
-> automation on its official servers, and anti-cheats can notice both the synthetic key events (Windows) and the
-> virtual keyboard (Linux). Use at your own risk.
+> [!WARNING]
+> **Можно получить кик или бан.** Counter-Strike 2 запрещает snap tap и автоматизацию ввода на официальных серверах.
+> Другие игры с античитом, особенно уровня ядра (Vanguard, FACEIT, EAC, BattlEye), тоже могут заметить программные
+> нажатия (Windows) или виртуальную клавиатуру (Linux). Перед такими играми полностью остановите snaptap:
+> **⋯ → Остановить snaptap**. Вы используете программу на свой риск.
 
-## Install
+## Установка
 
 ### Windows
 
-1. Download [**snaptap-windows-x86_64.exe**](https://github.com/rozeraf/snaptap/releases/latest/download/snaptap-windows-x86_64.exe) and run it.
-2. The exe is not signed, so SmartScreen may stop it: **More info → Run anyway**.
-3. Pick the folder, autostart and a desktop shortcut, or run it without installing.
+1. Скачайте [**snaptap-windows-x86_64.exe**](https://github.com/rozeraf/snaptap/releases/latest/download/snaptap-windows-x86_64.exe) и запустите.
+2. Файл не подписан, поэтому SmartScreen может его остановить: **Подробнее → Выполнить в любом случае**.
+3. Выберите папку, автозапуск и ярлык или запустите без установки.
 
-It asks for admin rights because snap tap otherwise can't work in windows that run as administrator.
-Tested on Windows 11, 64-bit.
+Права администратора нужны, чтобы snap tap работал и в окнах, запущенных от администратора.
+Проверено на 64-битной Windows 11.
 
 ### Linux
 
-For x86-64 with systemd, Wayland or X11; any distribution, nothing else to install:
+Для x86-64 с systemd, Wayland или X11. Подойдёт любой дистрибутив, больше ничего ставить не нужно:
 
 ```sh
 curl -fLo snaptap https://github.com/rozeraf/snaptap/releases/latest/download/snaptap-linux-x86_64
@@ -43,82 +47,79 @@ chmod +x snaptap
 sudo ./snaptap install
 ```
 
-This installs the service and the tray icon, adds "SnapTap" to the app menu and opens the settings.
-You can delete the downloaded file afterwards. Tested on Arch Linux with Niri.
+Команда установит службу и значок в трее, добавит «SnapTap» в меню приложений и откроет настройки.
+Скачанный файл потом можно удалить. Проверено на Arch Linux с Niri.
 
-### Update
+### Обновление
 
-Download the new version and do the same again. Your settings stay.
+Скачайте новую версию и повторите то же самое. Настройки сохранятся.
 
-### Uninstall
+### Удаление
 
-**⋯ → Uninstall snaptap…** in the settings. On Windows also from *Installed apps*, on Linux also with
-`sudo snaptap uninstall`. You choose whether your settings are deleted too.
+**⋯ → Удалить snaptap…** в настройках. На Windows можно и через «Установленные приложения», на Linux и командой
+`sudo snaptap uninstall`. Настройки по умолчанию остаются, но их можно удалить вместе с программой.
 
-## Use
+## Как пользоваться
 
-- **Tray icon:** coloured while snap tap is on, grey while it is off. Click it to open the settings, right-click to
-  switch snap tap or stop snaptap. Windows 11 hides new icons behind the `^` arrow; drag it out.
-- **Settings:** open in a window of their own if you have Chrome, Chromium, Edge, Brave or Vivaldi, otherwise in your
-  browser. They always work at <http://localhost:7878> too.
-- **Pairs:** click two keys on the keyboard to pair them. In the list, click a key to change it, name a pair or remove it.
-- **On/off:** the switch at the top. Snaptap remembers it across restarts.
-- **Devices:** shows which device each key press comes from. On Linux you can switch snap tap off for single devices,
-  for example a mouse that also poses as a keyboard. On Windows it applies to all keyboards at once.
-- **⋯:** tray icon, own window or browser, autostart, stop, uninstall.
+- **Значок в трее:** цветной, когда snap tap включён, и серый, когда выключен. Щелчок открывает настройки, в меню по
+  правой кнопке можно переключить snap tap или остановить программу. Windows 11 прячет новые значки за стрелкой `^`,
+  перетащите его оттуда.
+- **Настройки:** открываются в своём окне, если есть Chrome, Chromium, Edge, Brave или Vivaldi, иначе в браузере.
+  Они всегда доступны и по адресу <http://localhost:7878>.
+- **Пары:** щёлкните две клавиши на схеме, чтобы связать их. В списке можно заменить клавишу, подписать пару или удалить.
+- **Вкл/выкл:** переключатель вверху. Состояние сохраняется после перезапуска.
+- **Устройства:** видно, с какого устройства пришло нажатие. На Linux snap tap можно выключить для отдельного
+  устройства, например для мыши, которая притворяется клавиатурой. На Windows он действует сразу на все клавиатуры.
+- **Язык:** переключатель RU/EN вверху. Сначала язык берётся из браузера и системы.
+- **⋯:** значок в трее, своё окно или браузер, автозапуск, остановка, удаление.
 
-## Problems
+## Если что-то не работает
 
-**Windows: it works in Notepad but not in a game.** The game ignores synthetic key events. There is no way around that
-without a driver.
+**Windows: в Блокноте работает, а в игре нет.** Игра не принимает программные нажатия. Без драйвера это не обойти.
 
-**Windows: the log says "Keyboard hook missed a key".** Windows dropped the hook for being too slow; snaptap puts it
-back. If it repeats, some "tweaker" has probably lowered `LowLevelHooksTimeout` in `HKCU\Control Panel\Desktop`:
-delete that value and sign in again.
+**Windows: в логе «Keyboard hook missed a key».** Windows отключила перехват клавиш, потому что он не успел ответить;
+snaptap включает его снова. Если это повторяется, скорее всего, какой-то «твикер» уменьшил `LowLevelHooksTimeout` в
+`HKCU\Control Panel\Desktop`: удалите это значение и войдите в систему заново.
 
-**Linux: no tray icon.** The desktop or panel must support StatusNotifierItem (GNOME needs the AppIndicator extension)
-and `graphical-session.target`; without the latter, start `snaptap tray` with your session yourself.
+**Linux: нет значка в трее.** Рабочий стол или панель должны поддерживать StatusNotifierItem (в GNOME нужно расширение
+AppIndicator) и `graphical-session.target`. Если второго нет, запускайте `snaptap tray` вместе с сеансом сами.
 
-**Linux: "Cannot open /dev/uinput".** Load the module, now and at every boot:
+**Linux: «Cannot open /dev/uinput».** Загрузите модуль сейчас и при каждом запуске:
 
 ```sh
 sudo modprobe uinput
 echo uinput | sudo tee /etc/modules-load.d/uinput.conf
 ```
 
-Something else? [Open an issue](https://github.com/rozeraf/snaptap/issues) and attach the log.
+Что-то другое? [Создайте issue](https://github.com/rozeraf/snaptap/issues) и приложите лог.
 
 | | Windows | Linux |
 |---|---|---|
-| Settings | `C:\ProgramData\snaptap\config.json` | `/etc/snaptap/config.json` |
-| Log | `snaptap.log` in the same folder | `journalctl -u snaptap` |
-| After editing the settings by hand | stop and start snaptap | `sudo systemctl reload snaptap` |
+| Настройки | `C:\ProgramData\snaptap\config.json` | `/etc/snaptap/config.json` |
+| Лог | `snaptap.log` в той же папке | `journalctl -u snaptap` |
+| После правки настроек вручную | остановить и запустить snaptap | `sudo systemctl reload snaptap` |
 
-## How it works
+## Как это устроено
 
-**Windows:** a low-level keyboard hook plus `SendInput`. No driver, no DLL, no reboot. Games that read Raw Input get
-the resulting keys too.
+**Windows:** низкоуровневый перехват клавиатуры и `SendInput`. Без драйверов, DLL и перезагрузки. Игры, которые читают
+Raw Input, тоже получают изменённые нажатия.
 
-**Linux:** evdev and uinput. The daemon grabs the keyboards exclusively and forwards their events through a virtual
-one, which takes root. Keyboards plugged in later are grabbed automatically.
+**Linux:** evdev и uinput. Служба захватывает клавиатуры и передаёт их события через виртуальную, для этого нужен root.
+Подключённые позже клавиатуры подхватываются сами.
 
-The settings page is served on 127.0.0.1 only and rejects requests from other web sites. It has no password: any program
-running on your computer can change the settings.
+Страница настроек доступна только с этого компьютера (127.0.0.1) и отклоняет запросы других сайтов. Пароля у неё нет:
+любая программа на вашем компьютере может изменить настройки.
 
-## QMK / VIA keyboards (experimental)
+## Клавиатуры QMK / VIA (экспериментально, только Linux)
 
-If a keyboard exposes a QMK raw HID (VIA) interface, the UI offers its own layout as a tab next to *Standard*:
-the physical layout comes from the [VIA keyboard database](https://github.com/the-via/keyboards) (served by usevia.app)
-and the key behind each position is read from layer 0 of the keyboard's dynamic keymap over hidraw.
+Если у клавиатуры есть интерфейс VIA, рядом с ANSI и ISO появится вкладка с её собственной раскладкой. Форма берётся из
+[базы клавиатур VIA](https://github.com/the-via/keyboards) (сайт usevia.app), а клавиши читаются из слоя 0 прошивки.
 
-> **Disclaimer.** This was written from the VIA/QMK sources and tested only against a simulated keyboard, never a real
-> VIA keyboard. Expect rough edges: keys that aren't a single plain key on layer 0 (layer switches, macros, mod-taps,
-> RGB controls) show up blank, rotated layouts may render imperfectly, and layout options default to the first choice
-> until you pick yours. Only keyboards with VIA firmware and an entry in the VIA database are supported.
-> Opening a VIA tab makes your browser download the definition from usevia.app, which reveals the keyboard's USB
-> vendor/product ID to that site. Snap tap itself does not depend on any of this; it keeps working with the standard layout.
+Это проверено только на имитации, не на настоящей VIA-клавиатуре. Клавиши со сложными действиями (слои, макросы,
+mod-tap, подсветка) показываются пустыми. При открытии вкладки браузер скачивает раскладку с usevia.app, и сайт узнаёт
+USB ID клавиатуры. Сам snap tap от этого не зависит.
 
-## Command line
+## Командная строка
 
 ```text
 snaptap.exe install --dir D:\Apps\snaptap --desktop --no-autostart
@@ -129,18 +130,18 @@ sudo snaptap uninstall --delete-config
 snaptap open
 ```
 
-## Build
+## Сборка
 
-With a current stable [Rust](https://rustup.rs):
+Нужен свежий стабильный [Rust](https://rustup.rs):
 
 ```sh
 cargo build --release          # Linux: target/release/snaptap
 
-# The Windows exe, from Linux; needs mingw-w64 (Arch: mingw-w64-gcc, Debian and Ubuntu: mingw-w64)
+# exe для Windows, собирается на Linux; нужен mingw-w64 (Arch: mingw-w64-gcc, Debian и Ubuntu: mingw-w64)
 rustup target add x86_64-pc-windows-gnu
 cargo build --release --target x86_64-pc-windows-gnu
 ```
 
-## License
+## Лицензия
 
 [MIT](LICENSE)
