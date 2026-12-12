@@ -60,6 +60,17 @@
   .status.err { padding-left: 14px; }
   .status.err b { color: var(--red); }
   .spacer { flex: 1; }
+  .langs { position: relative; display: flex; padding: 3px; border-radius: 10px; background: #0e0f12; box-shadow: var(--well); }
+  .langs::before {
+    content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: 42px; border-radius: 7px;
+    background: linear-gradient(#2a2b32, #222329); box-shadow: var(--raised); transition: transform .2s;
+  }
+  :root[lang="en"] .langs::before { transform: translateX(42px); }
+  .langs button {
+    position: relative; width: 42px; padding: 6px 0; border: 0; background: transparent; cursor: pointer;
+    color: var(--muted); font-size: 13px; font-weight: 600; transition: color .2s;
+  }
+  .langs button:hover, .langs button[aria-pressed="true"] { color: var(--text); }
   .menu-wrap { position: relative; }
   .menu {
     position: absolute; right: 0; top: calc(100% + 8px); z-index: 5; width: 300px; padding: 6px;
@@ -314,6 +325,10 @@
       <span>Snap tap <b id="status-text">connecting…</b></span>
     </div>
     <div class="spacer"></div>
+    <div class="langs" id="langs" role="group" title="Language">
+      <button data-lang="ru">RU</button>
+      <button data-lang="en">EN</button>
+    </div>
     <div class="menu-wrap">
       <button class="btn icon" id="menu-btn" title="More" aria-haspopup="menu">
         <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
@@ -402,6 +417,114 @@
 <script>
 "use strict";
 
+// Russian by English text. {0}, {1} are filled in by t().
+const RU = {
+  "connecting…": "подключение…",
+  "disconnected": "нет связи",
+  "off": "выключен",
+  "on · {0}": "включён · {0}",
+  "Turn snap tap off: keys pass through as is, snaptap keeps running": "Выключить snap tap: клавиши работают как обычно, snaptap остаётся запущенным",
+  "Turn snap tap on": "Включить snap tap",
+  "More": "Ещё",
+  "Language": "Язык",
+  "Show the tray icon": "Значок в трее",
+  "Open in its own window": "Открывать в своём окне",
+  "Off: opens in your default browser": "Если выключено, открывается в браузере по умолчанию",
+  "Start with Windows": "Запускать вместе с Windows",
+  "Start at boot": "Запускать при включении ПК",
+  "Stop snaptap…": "Остановить snaptap…",
+  "Closes it completely. Keyboards go back to normal until you start it again.": "Закрывает программу полностью. Клавиатуры работают как обычно, пока вы не запустите её снова.",
+  "Uninstall snaptap…": "Удалить snaptap…",
+  "Removes the program from this PC.": "Удаляет программу с этого компьютера.",
+  "Next time it opens in its own window (needs Chromium, Chrome, Edge, Brave or Vivaldi).": "В следующий раз откроется в своём окне (нужен Chromium, Chrome, Edge, Brave или Vivaldi).",
+  "Next time it opens in your default browser.": "В следующий раз откроется в браузере по умолчанию.",
+  "Keyboard": "Клавиатура",
+  "Click two keys to pair them. Press keys to see them live.": "Щёлкните две клавиши, чтобы связать их в пару. Нажатия на клавиатуре видны здесь сразу.",
+  "Cancel": "Отмена",
+  "paired: same colour as its opposing key, shown in the corner": "в паре: цвет общий, в углу показана вторая клавиша",
+  "pressed": "нажата",
+  "held, but released by snap tap because its opposing key was pressed later": "удерживается, но отпущена для игры: вторая клавиша нажата позже",
+  "Pairs": "Пары",
+  "Both held: the last one pressed wins. Click a key to change it.": "Работает нажатая последней. Щёлкните клавишу, чтобы заменить.",
+  "Devices": "Устройства",
+  "Press a key to see which device sends it.": "Нажмите клавишу: её устройство подсветится.",
+  "These settings also work in any browser on this PC:": "Эти настройки открываются и в любом браузере на этом компьютере:",
+  "snaptap stopped": "snaptap остановлен",
+  "Keyboards work normally. To start it again:": "Клавиатуры работают как обычно. Чтобы запустить снова:",
+  "Stop snaptap?": "Остановить snaptap?",
+  "Keyboards go back to normal and this page goes offline. To only pause snap tap, use the switch next to the status instead.": "Клавиатуры станут работать как обычно, а эта страница отключится. Чтобы только приостановить snap tap, используйте переключатель вверху.",
+  "To start it again:": "Чтобы запустить снова:",
+  "Stop": "Остановить",
+  "Uninstall snaptap?": "Удалить snaptap?",
+  "It stops and is removed from this PC together with its shortcuts and autostart.": "Программа остановится и будет удалена с компьютера вместе с ярлыками и автозапуском.",
+  "Also delete my pairs, device names and other settings": "Удалить и мои пары, имена устройств и остальные настройки",
+  "Uninstall": "Удалить",
+  "Uninstalling…": "Удаление…",
+  "snaptap removed": "snaptap удалён",
+  "Keyboards work normally. You can close this page.": "Клавиатуры работают как обычно. Эту страницу можно закрыть.",
+  "open snaptap from the Start menu, or run snaptap.exe if you didn't install it.": "откройте snaptap из меню «Пуск» или запустите скачанный exe, если не устанавливали программу.",
+  "open SnapTap from the app menu, or run <code>systemctl start snaptap</code>": "откройте SnapTap из меню приложений или выполните <code>systemctl start snaptap</code>",
+  "Cannot reach snaptap: {0}": "Нет связи со snaptap: {0}",
+  "Unnamed device": "Устройство без имени",
+  "Snap tap applies to all keyboards at once on this system.": "В Windows snap tap действует сразу на все клавиатуры.",
+  "Turning snap tap off for a device never blocks it: its keys just pass through as is.": "Если выключить snap tap для устройства, оно не блокируется: клавиши просто работают как обычно.",
+  "No keyboards found. Plug one in.": "Клавиатуры не найдены. Подключите хотя бы одну.",
+  "Snap tap is off. All keyboards work normally.": "Snap tap выключен. Все клавиатуры работают как обычно.",
+  "Rename": "Переименовать",
+  "Name": "Имя",
+  "Snap tap off: keys pass through as is": "Snap tap выключен: клавиши работают как обычно",
+  "Last key from this device": "Последняя клавиша с этого устройства",
+  "Turn off: the device keeps working, without snap tap": "Выключить: устройство продолжит работать, но без snap tap",
+  "Turn on: apply snap tap to this device": "Включить snap tap для этого устройства",
+  "New pair: ": "Новая пара: ",
+  "click its first key.": "щёлкните первую клавишу.",
+  "Pairing {0}: ": "Пара для {0}: ",
+  "click the opposing key.": "щёлкните противоположную клавишу.",
+  "Changing {0} in {1}: ": "Замена {0} в паре {1}: ",
+  "click the new key.": "щёлкните новую клавишу.",
+  " Dimmed keys are already in a pair. Esc cancels.": " Тусклые клавиши уже в парах. Esc отменяет.",
+  "New pair: click two keys on the keyboard": "Новая пара: щёлкните две клавиши на схеме",
+  "Change this key": "Заменить клавишу",
+  "Add label": "Добавить подпись",
+  "Remove pair": "Удалить пару",
+  "Removed {0}": "Удалено: {0}",
+  "Undo": "Вернуть",
+  "Can't undo: {0} overlaps a newer pair.": "Не вернуть: {0} пересекается с новой парой.",
+  "{0} is in {1}. Change or remove it in the Pairs list.": "{0} уже в паре {1}. Заменить или удалить можно в списке пар.",
+  "{0} is already in {1}.": "{0} уже в паре {1}.",
+  "This keyboard ({0}) is not in the VIA keyboard database.": "Этой клавиатуры ({0}) нет в базе VIA.",
+  "Loading layout…": "Загрузка раскладки…",
+  "{0} Showing the ANSI layout.": "{0} Показана раскладка ANSI.",
+  "<strong>Experimental:</strong> layout from the VIA keyboard database (usevia.app), keys read from layer 0 of the keyboard's VIA firmware. Not tested on a real VIA keyboard. Loading it sends this keyboard's USB ID to usevia.app.":
+    "<strong>Экспериментально:</strong> раскладка берётся из базы клавиатур VIA (usevia.app), клавиши читаются из слоя 0 прошивки VIA. На настоящей VIA-клавиатуре не проверялось. При загрузке USB ID клавиатуры отправляется на usevia.app.",
+  // the labels of the default pairs
+  "Strafe": "Влево / вправо",
+  "Move": "Вперёд / назад",
+  "Arrows H": "Стрелки ← →",
+  "Arrows V": "Стрелки ↑ ↓",
+};
+let lang = navigator.language.startsWith("ru") ? "ru" : "en";
+const t = (en, ...args) => ((lang === "ru" && RU[en]) || en).replace(/\{(\d)\}/g, (_, i) => args[i]);
+function keyboards(n) {
+  if (lang === "en") return n + " keyboard" + (n === 1 ? "" : "s");
+  const form = { one: "клавиатура", few: "клавиатуры" }[new Intl.PluralRules("ru").select(n)] || "клавиатур";
+  return n + " " + form;
+}
+
+// The English texts of the page itself, kept to switch back and forth.
+const staticTexts = [];
+{
+  const walker = document.createTreeWalker(document.querySelector(".wrap").parentNode, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode, en = node.data.trim();
+    if (en && node.parentNode.tagName !== "SCRIPT") staticTexts.push([en, (s) => (node.data = node.data.replace(/\S(.*\S)?/s, () => s))]);
+  }
+  for (const el of document.querySelectorAll("[title]")) {
+    const en = el.title;
+    staticTexts.push([en, (s) => (el.title = s)]);
+  }
+}
+
 const COLORS = ["#8da0ff", "#f28cb4", "#6fd49b", "#f0c060", "#b69cf2", "#62cbe0", "#f2a26e", "#ee8a8a"];
 const ICON_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const ICON_PEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
@@ -475,20 +598,20 @@ async function api(method, path, body) {
 
 let toastTimer;
 function toast(msg, kind = "error", action) {
-  const t = $("toast");
-  t.textContent = "";
+  const box = $("toast");
+  box.textContent = "";
   const span = document.createElement("span");
   span.textContent = msg;
-  t.append(span);
+  box.append(span);
   if (action) {
     const b = document.createElement("button");
     b.textContent = action.label;
-    b.addEventListener("click", () => { t.className = "toast"; action.run(); });
-    t.append(b);
+    b.addEventListener("click", () => { box.className = "toast"; action.run(); });
+    box.append(b);
   }
-  t.className = "toast show " + (kind === "info" ? "info" : "");
+  box.className = "toast show " + (kind === "info" ? "info" : "");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.className = "toast"), action ? 7000 : 3500);
+  toastTimer = setTimeout(() => (box.className = "toast"), action ? 7000 : 3500);
 }
 
 function keyClass(text, w) {
@@ -560,7 +683,7 @@ let viaIndex = null;                                          // Promise<support
 let lastTabsJson = "";
 
 const viaDevices = () => (state?.devices || []).filter((d) => d.via);
-const deviceName = (d) => config?.names?.[d.id] || d.name || "Unnamed device";
+const deviceName = (d) => config?.names?.[d.id] || d.name || t("Unnamed device");
 
 function renderTabs() {
   const devs = viaDevices();
@@ -607,7 +730,7 @@ async function loadVia(id) {
   });
   const index = await viaIndex.catch((e) => { viaIndex = null; throw e; });
   const version = ["v3", "v2"].find((v) => index.vendorProductIds[v]?.includes(vpid));
-  if (!version) throw new Error("This keyboard (" + id + ") is not in the VIA keyboard database.");
+  if (!version) throw new Error(t("This keyboard ({0}) is not in the VIA keyboard database.", id));
   const res = await fetch(VIA_DEFS + "/" + version + "/" + vpid + ".json");
   if (!res.ok) throw new Error("VIA definition: HTTP " + res.status);
   const def = await res.json();
@@ -638,12 +761,12 @@ function renderViaBar(id, v, err) {
   bar.textContent = "";
   const note = document.createElement("div");
   note.className = "disclaimer";
-  note.innerHTML = "<strong>Experimental:</strong> layout from the VIA keyboard database (usevia.app), keys read from layer 0 of the keyboard's VIA firmware. Not tested on a real VIA keyboard. Loading it sends this keyboard's USB ID to usevia.app.";
+  note.innerHTML = t("<strong>Experimental:</strong> layout from the VIA keyboard database (usevia.app), keys read from layer 0 of the keyboard's VIA firmware. Not tested on a real VIA keyboard. Loading it sends this keyboard's USB ID to usevia.app.");
   bar.append(note);
   if (err || !v) {
     const msg = document.createElement("div");
     msg.className = err ? "via-error" : "";
-    msg.textContent = err ? err + " Showing the ANSI layout." : "Loading layout…";
+    msg.textContent = err ? t("{0} Showing the ANSI layout.", err) : t("Loading layout…");
     bar.append(msg);
     return;
   }
@@ -742,16 +865,16 @@ function renderKeys() {
     const muted = document.createElement("span");
     muted.className = "muted";
     if (pick.start) {
-      b.textContent = "New pair: ";
-      text.append(b, "click its first key.");
+      b.textContent = t("New pair: ");
+      text.append(b, t("click its first key."));
     } else if (pick.first) {
-      b.textContent = "Pairing " + short(pick.first) + ": ";
-      text.append(b, "click the opposing key.");
+      b.textContent = t("Pairing {0}: ", short(pick.first));
+      text.append(b, t("click the opposing key."));
     } else {
-      b.textContent = "Changing " + short(picked) + " in " + pairText(config.pairs[pick.pair]) + ": ";
-      text.append(b, "click the new key.");
+      b.textContent = t("Changing {0} in {1}: ", short(picked), pairText(config.pairs[pick.pair]));
+      text.append(b, t("click the new key."));
     }
-    muted.textContent = " Dimmed keys are already in a pair. Esc cancels.";
+    muted.textContent = t(" Dimmed keys are already in a pair. Esc cancels.");
     text.append(muted);
   }
   $("pairs").querySelector("li.add")?.classList.toggle("on", !!pick && !!(pick.start || pick.first));
@@ -771,11 +894,11 @@ function removePair(i) {
   next.pairs.splice(i, 1);
   if (pick) pick = null;
   save(next);
-  toast("Removed " + pairText(removed) + (removed.label ? " (" + removed.label + ")" : ""), "info", {
-    label: "Undo",
+  toast(t("Removed {0}", pairText(removed) + (removed.label ? " (" + t(removed.label) + ")" : "")), "info", {
+    label: t("Undo"),
     run: () => {
       if (pairOf(removed.a) >= 0 || pairOf(removed.b) >= 0) {
-        toast("Can't undo: " + pairText(removed) + " overlaps a newer pair.");
+        toast(t("Can't undo: {0} overlaps a newer pair.", pairText(removed)));
         return;
       }
       const back = structuredClone(config);
@@ -798,7 +921,7 @@ function renderPairs() {
       const b = document.createElement("button");
       b.className = "cap";
       b.textContent = short(p[slot]);
-      b.title = "Change this key";
+      b.title = t("Change this key");
       b.dataset.index = i;
       b.dataset.slot = slot;
       b.addEventListener("click", () => {
@@ -809,8 +932,8 @@ function renderPairs() {
     };
     const arrow = document.createElement("span"); arrow.className = "arrow"; arrow.textContent = "⇄";
     const label = document.createElement("input");
-    label.className = "label-input"; label.placeholder = "Add label"; label.maxLength = 80;
-    label.value = p.label || "";
+    label.className = "label-input"; label.placeholder = t("Add label"); label.maxLength = 80;
+    label.value = t(p.label || "");
     label.addEventListener("keydown", (e) => { if (e.key === "Enter") label.blur(); });
     label.addEventListener("change", () => {
       const next = structuredClone(config);
@@ -818,7 +941,7 @@ function renderPairs() {
       save(next);
     });
     const del = document.createElement("button");
-    del.className = "icon-btn del"; del.title = "Remove pair"; del.innerHTML = ICON_X;
+    del.className = "icon-btn del"; del.title = t("Remove pair"); del.innerHTML = ICON_X;
     del.addEventListener("click", () => removePair(i));
     li.append(sw, cap("a"), arrow, cap("b"), label, del);
     list.append(li);
@@ -828,7 +951,7 @@ function renderPairs() {
     add.className = "add";
     add.tabIndex = 0;
     const plus = document.createElement("b"); plus.textContent = "+";
-    add.append(plus, "New pair: click two keys on the keyboard");
+    add.append(plus, t("New pair: click two keys on the keyboard"));
     const start = () => setPick(pick?.start || pick?.first ? null : { start: true });
     add.addEventListener("click", start);
     add.addEventListener("keydown", (e) => { if (e.key === "Enter") start(); });
@@ -842,7 +965,7 @@ function onKey(name) {
   if (!pick) {
     if (i >= 0) {
       flash(i);
-      toast(short(name) + " is in " + pairText(config.pairs[i]) + ". Change or remove it in the Pairs list.", "info");
+      toast(t("{0} is in {1}. Change or remove it in the Pairs list.", short(name), pairText(config.pairs[i])), "info");
       return;
     }
     setPick({ first: name });
@@ -851,12 +974,12 @@ function onKey(name) {
   const current = pickedKey();
   if (name === current) { setPick(null); return; }
   if (pick.start) {
-    if (i >= 0) { toast(short(name) + " is already in " + pairText(config.pairs[i]) + "."); flash(i); return; }
+    if (i >= 0) { toast(t("{0} is already in {1}.", short(name), pairText(config.pairs[i]))); flash(i); return; }
     setPick({ first: name });
     return;
   }
   if (unavailable(name)) {
-    toast(short(name) + " is already in " + pairText(config.pairs[i]) + ".");
+    toast(t("{0} is already in {1}.", short(name), pairText(config.pairs[i])));
     flash(i);
     return;
   }
@@ -911,12 +1034,12 @@ function renderDevices() {
   list.textContent = "";
   // Windows can't apply snap tap per device: no switches there.
   $("devices-foot-text").textContent = state.per_device
-    ? "Turning snap tap off for a device never blocks it: its keys just pass through as is."
-    : "Snap tap applies to all keyboards at once on this system.";
+    ? t("Turning snap tap off for a device never blocks it: its keys just pass through as is.")
+    : t("Snap tap applies to all keyboards at once on this system.");
   if (!state.devices.length) {
     const li = document.createElement("li");
     li.className = "empty";
-    li.textContent = state.enabled ? "No keyboards found. Plug one in." : "Snap tap is off. All keyboards work normally.";
+    li.textContent = t(state.enabled ? "No keyboards found. Plug one in." : "Snap tap is off. All keyboards work normally.");
     list.append(li);
     return;
   }
@@ -930,13 +1053,13 @@ function renderDevices() {
     const row = document.createElement("div"); row.className = "dev-name-row";
     const name = document.createElement("span"); name.className = "dev-name"; name.textContent = deviceName(d);
     const pen = document.createElement("button");
-    pen.className = "icon-btn"; pen.title = "Rename"; pen.innerHTML = ICON_PEN;
+    pen.className = "icon-btn"; pen.title = t("Rename"); pen.innerHTML = ICON_PEN;
     pen.addEventListener("click", () => {
       renaming = d.id;
       const input = document.createElement("input");
       input.className = "dev-name-input"; input.maxLength = 40;
       input.value = config.names?.[d.id] || "";
-      input.placeholder = d.name || "Name";
+      input.placeholder = d.name || t("Name");
       let done = false;
       const finish = (ok) => {
         if (done) return;
@@ -956,17 +1079,17 @@ function renderDevices() {
     text.append(row);
     if (!d.grabbed) {
       const sub = document.createElement("div"); sub.className = "dev-sub";
-      sub.textContent = "Snap tap off: keys pass through as is";
+      sub.textContent = t("Snap tap off: keys pass through as is");
       text.append(sub);
     }
-    const key = document.createElement("span"); key.className = "cap last-key"; key.title = "Last key from this device";
+    const key = document.createElement("span"); key.className = "cap last-key"; key.title = t("Last key from this device");
     key.textContent = lastKey[d.id] || "";
     const apply = document.createElement("label"); apply.className = "apply";
     const sw = document.createElement("button");
     sw.className = "switch" + (d.grabbed ? " on" : "");
     sw.setAttribute("role", "switch");
     sw.setAttribute("aria-checked", d.grabbed);
-    sw.title = d.grabbed ? "Turn off: the device keeps working, without snap tap" : "Turn on: apply snap tap to this device";
+    sw.title = t(d.grabbed ? "Turn off: the device keeps working, without snap tap" : "Turn on: apply snap tap to this device");
     sw.addEventListener("click", () => setGrab(d.id, !d.grabbed));
     apply.append("Snap tap", sw);
     li.append(icon, text, key);
@@ -981,7 +1104,7 @@ function renderStatus(error) {
   const text = $("status-text"), sw = $("toggle");
   $("status").classList.toggle("err", !!error || !state);
   if (error || !state) {
-    text.textContent = "disconnected";
+    text.textContent = t("disconnected");
     sw.disabled = true;
     sw.hidden = true;
     return;
@@ -990,23 +1113,33 @@ function renderStatus(error) {
   sw.disabled = false;
   sw.classList.toggle("on", state.enabled);
   sw.setAttribute("aria-checked", state.enabled);
-  sw.title = state.enabled
+  sw.title = t(state.enabled
     ? "Turn snap tap off: keys pass through as is, snaptap keeps running"
-    : "Turn snap tap on";
+    : "Turn snap tap on");
   const n = state.devices.filter((d) => d.grabbed).length;
-  text.textContent = state.enabled ? "on · " + n + " keyboard" + (n === 1 ? "" : "s") : "off";
+  text.textContent = state.enabled ? t("on · {0}", keyboards(n)) : t("off");
 }
 
 let lastConfigJson = "";
 function renderStartHints() {
-  const hint = state.os === "windows"
+  const hint = t(state.os === "windows"
     ? "open snaptap from the Start menu, or run snaptap.exe if you didn't install it."
-    : "open SnapTap from the app menu, or run <code>systemctl start snaptap</code>";
+    : "open SnapTap from the app menu, or run <code>systemctl start snaptap</code>");
   for (const el of document.querySelectorAll("[data-start-hint]")) el.innerHTML = hint;
 }
 
+function setLang(next) {
+  lang = next;
+  document.documentElement.lang = lang;
+  for (const [en, set] of staticTexts) set(t(en));
+  for (const b of $("langs").children) b.setAttribute("aria-pressed", b.dataset.lang === lang);
+  lastConfigJson = lastDevicesJson = lastTabsJson = "";    // render everything again
+}
+
 function applyState(s) {
-  if (state?.os !== s.os) { state = s; renderStartHints(); }
+  const newLang = s.config.lang && s.config.lang !== lang;
+  if (newLang) setLang(s.config.lang);
+  if (newLang || state?.os !== s.os) { state = s; renderStartHints(); }
   state = s;
   const json = JSON.stringify(s.config);
   // Don't re-render pairs under the user's cursor while they edit a label.
@@ -1064,7 +1197,7 @@ function setSwitch(id, on) {
 function renderSettings() {
   // On Linux all of it comes with the installation.
   $("settings").hidden = state.os !== "windows" && state.autostart === null;
-  $("autostart-text").textContent = state.os === "windows" ? "Start with Windows" : "Start at boot";
+  $("autostart-text").textContent = t(state.os === "windows" ? "Start with Windows" : "Start at boot");
   setSwitch("set-tray", config?.tray !== false);
   setSwitch("set-window", config?.app_window !== false);
   // null: not installed, so there is no autostart to change and nothing to uninstall.
@@ -1095,7 +1228,7 @@ $("remove-ok").addEventListener("click", async () => {
   try {
     await api("POST", "/api/uninstall" + ($("remove-config").checked ? "?config=delete" : ""));
     removing = true;
-    toast("Uninstalling…", "info");
+    toast(t("Uninstalling…"), "info");
   } catch (e) {
     toast(e.message);
   }
@@ -1104,8 +1237,11 @@ $("set-tray").addEventListener("click", () => save({ ...structuredClone(config),
 $("set-window").addEventListener("click", () => {
   const on = config.app_window === false;
   save({ ...structuredClone(config), app_window: on });
-  toast(on ? "Next time it opens in its own window (needs Chromium, Chrome, Edge, Brave or Vivaldi)." : "Next time it opens in your default browser.", "info");
+  toast(t(on ? "Next time it opens in its own window (needs Chromium, Chrome, Edge, Brave or Vivaldi)." : "Next time it opens in your default browser."), "info");
 });
+for (const b of $("langs").children) {
+  b.addEventListener("click", () => save({ ...structuredClone(config), lang: b.dataset.lang }));
+}
 
 $("kill").addEventListener("click", () => {
   $("menu").hidden = true;
@@ -1166,8 +1302,8 @@ async function refresh() {
     if (removing) {
       killed = true;
       live?.close();
-      $("overlay-title").textContent = "snaptap removed";
-      $("overlay-text").textContent = "Keyboards work normally. You can close this page.";
+      $("overlay-title").textContent = t("snaptap removed");
+      $("overlay-text").textContent = t("Keyboards work normally. You can close this page.");
       $("overlay").hidden = false;
       if (matchMedia("(display-mode: standalone)").matches) window.close();
     }
@@ -1175,11 +1311,12 @@ async function refresh() {
 }
 
 async function init() {
+  setLang(lang);
   try {
     const keys = await api("GET", "/api/keys");
     labels = Object.fromEntries(keys.map((k) => [k.name, k.label]));
   } catch (e) {
-    toast("Cannot reach snaptap: " + e.message);
+    toast(t("Cannot reach snaptap: {0}", e.message));
   }
   layoutId = BUILTIN[layoutWanted] ? layoutWanted : "standard";
   renderLayout(BUILTIN[layoutId][1]);

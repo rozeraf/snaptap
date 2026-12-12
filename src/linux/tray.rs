@@ -14,9 +14,11 @@ use std::{fs, thread};
 
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::install;
+use crate::lang::Lang;
 use crate::web;
 
 const POLL: Duration = Duration::from_secs(1);
@@ -27,6 +29,7 @@ const ICON_OFF: &[u8] = include_bytes!("../../assets/tray-off.argb");
 
 struct Tray {
     enabled: bool,
+    lang: Lang,
 }
 
 impl ksni::Tray for Tray {
@@ -35,10 +38,7 @@ impl ksni::Tray for Tray {
     }
 
     fn title(&self) -> String {
-        format!(
-            "snaptap: snap tap is {}",
-            if self.enabled { "on" } else { "off" }
-        )
+        self.lang.tray_tip(self.enabled).into()
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
@@ -63,13 +63,13 @@ impl ksni::Tray for Tray {
     fn menu(&self) -> Vec<MenuItem<Self>> {
         vec![
             StandardItem {
-                label: "Open snaptap".into(),
+                label: self.lang.pick("Open snaptap", "Открыть snaptap").into(),
                 activate: Box::new(|_| install::open_from_tray()),
                 ..Default::default()
             }
             .into(),
             CheckmarkItem {
-                label: "Snap tap on".into(),
+                label: self.lang.pick("Snap tap on", "Snap tap включён").into(),
                 checked: self.enabled,
                 activate: Box::new(|t: &mut Self| {
                     let action = if t.enabled { "disable" } else { "enable" };
@@ -82,7 +82,7 @@ impl ksni::Tray for Tray {
             .into(),
             MenuItem::Separator,
             StandardItem {
-                label: "Stop snaptap".into(),
+                label: self.lang.pick("Stop snaptap", "Остановить snaptap").into(),
                 activate: Box::new(|_| {
                     let _ = request("POST", "/api/kill");
                 }),
@@ -110,13 +110,14 @@ fn request(method: &str, path: &str) -> io::Result<Value> {
     serde_json::from_str(body).map_err(io::Error::other)
 }
 
-/// On/off, or None if there should be no icon.
-fn wanted() -> Option<bool> {
+/// What the icon should show, or None if there should be none.
+fn wanted() -> Option<Tray> {
     let state = request("GET", "/api/state").ok()?;
     // Absent means the default, which is on.
     let shown = state["config"]["tray"].as_bool().unwrap_or(true);
     let enabled = state["enabled"].as_bool()?;
-    shown.then_some(enabled)
+    let lang = Lang::deserialize(&state["config"]["lang"]).unwrap_or_else(|_| Lang::system());
+    shown.then_some(Tray { enabled, lang })
 }
 
 /// An update or uninstall replaced or removed our file. This way neither has to find
@@ -140,11 +141,11 @@ pub fn run() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         match (wanted(), &icon) {
-            (Some(enabled), Some(icon)) => {
-                icon.update(|t| t.enabled = enabled);
+            (Some(new), Some(icon)) => {
+                icon.update(|t| *t = new);
             }
             // Fails while the desktop has no tray (yet); tried again at the next turn.
-            (Some(enabled), None) => icon = Tray { enabled }.spawn().ok(),
+            (Some(new), None) => icon = new.spawn().ok(),
             (None, Some(shown)) => {
                 shown.shutdown().wait();
                 icon = None;

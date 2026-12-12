@@ -17,6 +17,8 @@ mod tray;
 mod window;
 
 #[cfg(windows)]
+pub use ffi::GetUserDefaultUILanguage as user_language;
+#[cfg(windows)]
 pub use install::main;
 
 /// "vendor:product" from a device path like `\\?\HID#VID_1CA6&PID_0529&MI_00#...`.

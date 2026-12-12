@@ -49,6 +49,7 @@ const DESKTOP: &str = "[Desktop Entry]
 Type=Application
 Name=SnapTap
 Comment=Snap tap settings
+Comment[ru]=Настройки snap tap
 Exec=/usr/local/bin/snaptap open
 Icon=snaptap
 Terminal=false

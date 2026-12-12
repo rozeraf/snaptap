@@ -5,6 +5,7 @@ use std::{env, fs, io};
 use serde::{Deserialize, Serialize};
 
 use crate::keys;
+use crate::lang::Lang;
 
 const MAX_PAIRS: usize = 32;
 const MAX_LABEL: usize = 80;
@@ -46,6 +47,9 @@ pub struct Config {
     /// Open the UI in a window of its own instead of a browser tab.
     #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
     pub app_window: bool,
+    /// None: the browser's and the system's language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<Lang>,
 }
 
 fn yes() -> bool {
@@ -87,6 +91,7 @@ impl Default for Config {
             enabled: true,
             tray: true,
             app_window: true,
+            lang: None,
         }
     }
 }
@@ -212,6 +217,7 @@ mod tests {
             enabled: true,
             tray: true,
             app_window: true,
+            lang: None,
         }
     }
 

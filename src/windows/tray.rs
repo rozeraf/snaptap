@@ -12,6 +12,7 @@ use std::{mem, ptr, thread};
 use super::ffi::*;
 use super::install;
 use super::window::Tracker;
+use crate::lang::Lang;
 use crate::web::Shared;
 
 const WM_TRAY: u32 = WM_APP + 2;
@@ -27,8 +28,8 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 thread_local! {
     static SHARED: OnceCell<Arc<Shared>> = const { OnceCell::new() };
-    /// The on/off state the icon shows; None while there is no icon.
-    static SHOWN: Cell<Option<bool>> = const { Cell::new(None) };
+    /// The on/off state and language the icon shows; None while there is no icon.
+    static SHOWN: Cell<Option<(bool, Lang)>> = const { Cell::new(None) };
     static TRACKER: RefCell<Tracker> = RefCell::new(Tracker::new());
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
 }
@@ -44,7 +45,7 @@ pub fn spawn(shared: Arc<Shared>) {
 pub fn remove() {
     let hwnd = WINDOW.load(Ordering::Relaxed);
     if hwnd != 0 {
-        notify(hwnd, NIM_DELETE, false);
+        notify(hwnd, NIM_DELETE, None);
     }
 }
 
@@ -105,21 +106,22 @@ fn sync(hwnd: Handle) {
     let Some(shared) = shared() else { return };
     let want = {
         let s = shared.lock();
-        s.config.tray.then_some(s.config.enabled)
+        let lang = s.config.lang.unwrap_or_else(Lang::system);
+        s.config.tray.then_some((s.config.enabled, lang))
     };
     let shown = SHOWN.get();
     if want == shown {
         return;
     }
     let ok = match want {
-        Some(on) if shown.is_none() => notify(hwnd, NIM_ADD, on),
-        Some(on) => notify(hwnd, NIM_MODIFY, on),
-        None => notify(hwnd, NIM_DELETE, false),
+        Some(_) if shown.is_none() => notify(hwnd, NIM_ADD, want),
+        Some(_) => notify(hwnd, NIM_MODIFY, want),
+        None => notify(hwnd, NIM_DELETE, None),
     };
     SHOWN.set(if ok { want } else { None });
 }
 
-fn notify(hwnd: Handle, action: u32, on: bool) -> bool {
+fn notify(hwnd: Handle, action: u32, show: Option<(bool, Lang)>) -> bool {
     // SAFETY: NOTIFYICONDATAW is plain data; unused fields stay zero. The icon id is a
     // MAKEINTRESOURCE value, and LR_SHARED icons need no cleanup.
     unsafe {
@@ -127,7 +129,7 @@ fn notify(hwnd: Handle, action: u32, on: bool) -> bool {
         data.size = mem::size_of::<NotifyIconData>() as u32;
         data.hwnd = hwnd;
         data.id = ICON_ID;
-        if action != NIM_DELETE {
+        if let Some((on, lang)) = show {
             data.flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
             data.callback = WM_TRAY;
             data.icon = LoadImageW(
@@ -138,11 +140,7 @@ fn notify(hwnd: Handle, action: u32, on: bool) -> bool {
                 GetSystemMetrics(SM_CYSMICON),
                 LR_SHARED,
             );
-            let tip = wide(if on {
-                "snaptap: snap tap is on"
-            } else {
-                "snaptap: snap tap is off"
-            });
+            let tip = wide(lang.tray_tip(on));
             data.tip[..tip.len()].copy_from_slice(&tip);
         }
         Shell_NotifyIconW(action, &data) != 0
@@ -151,22 +149,26 @@ fn notify(hwnd: Handle, action: u32, on: bool) -> bool {
 
 fn menu(hwnd: Handle) {
     let Some(shared) = shared() else { return };
-    let enabled = shared.lock().config.enabled;
+    let (enabled, lang) = {
+        let s = shared.lock();
+        let lang = s.config.lang.unwrap_or_else(Lang::system);
+        (s.config.enabled, lang)
+    };
     // SAFETY: plain Win32 calls; the strings outlive AppendMenuW, the menu is destroyed below.
     let cmd = unsafe {
         let menu = CreatePopupMenu();
         let item = |id: i32, flags: u32, text: &str| {
             AppendMenuW(menu, flags, id as usize, wide(text).as_ptr());
         };
-        item(CMD_OPEN, 0, "Open snaptap");
+        item(CMD_OPEN, 0, lang.pick("Open snaptap", "Открыть snaptap"));
         SetMenuDefaultItem(menu, CMD_OPEN as u32, 0);
         item(
             CMD_TOGGLE,
             if enabled { MF_CHECKED } else { 0 },
-            "Snap tap on",
+            lang.pick("Snap tap on", "Snap tap включён"),
         );
         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
-        item(CMD_STOP, 0, "Stop snaptap");
+        item(CMD_STOP, 0, lang.pick("Stop snaptap", "Остановить snaptap"));
         let mut pt = Point { x: 0, y: 0 };
         GetCursorPos(&mut pt);
         // Without these two the menu doesn't close on a click elsewhere (documented quirk).

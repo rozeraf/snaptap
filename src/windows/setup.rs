@@ -7,6 +7,7 @@ use std::{mem, ptr, thread};
 use super::ffi::*;
 use super::install::{self, Options};
 use super::install_path;
+use crate::lang::Lang;
 
 const ID_PATH: i32 = 10;
 const ID_BROWSE: i32 = 11;
@@ -54,6 +55,7 @@ pub fn show(current: &Options) -> bool {
             )
         };
 
+        let lang = Lang::current();
         let class = wide("snaptap-setup");
         let mut wc: WndClass = mem::zeroed();
         wc.wndproc = Some(wnd_proc);
@@ -75,7 +77,7 @@ pub fn show(current: &Options) -> bool {
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
-            wide("snaptap setup").as_ptr(),
+            wide(lang.pick("snaptap setup", "Установка snaptap")).as_ptr(),
             WS_FIXED_WINDOW,
             (GetSystemMetrics(SM_CXSCREEN) - w) / 2,
             (GetSystemMetrics(SM_CYSCREEN) - h) / 2,
@@ -135,19 +137,32 @@ pub fn show(current: &Options) -> bool {
         let logo = add("STATIC", "", SS_ICON, 0, [24, 22, 48, 48]);
         SendMessageW(logo, STM_SETIMAGE, IMAGE_ICON as usize, icon(px(48)));
         let heading = if updating {
-            "Update snaptap"
+            lang.pick("Update snaptap", "Обновление snaptap")
         } else {
-            "Install snaptap"
+            lang.pick("Install snaptap", "Установка snaptap")
         };
         let heading = add("STATIC", heading, 0, 0, [88, 20, 368, 30]);
         SendMessageW(heading, WM_SETFONT, title as usize, 1);
-        let about = concat!(
-            "Version ",
-            env!("CARGO_PKG_VERSION"),
-            ". Snap tap for any keyboard, no driver needed."
+        let about = lang.pick(
+            concat!(
+                "Version ",
+                env!("CARGO_PKG_VERSION"),
+                ". Snap tap for any keyboard, no driver needed."
+            ),
+            concat!(
+                "Версия ",
+                env!("CARGO_PKG_VERSION"),
+                ". Snap tap для любой клавиатуры, без драйверов."
+            ),
         );
         add("STATIC", about, 0, 0, [88, 51, 368, 18]);
-        add("STATIC", "Install to:", 0, 0, [24, 92, 432, 18]);
+        add(
+            "STATIC",
+            lang.pick("Install to:", "Папка:"),
+            0,
+            0,
+            [24, 92, 432, 18],
+        );
         let dir = current.dir.to_string_lossy();
         add(
             "EDIT",
@@ -158,16 +173,24 @@ pub fn show(current: &Options) -> bool {
         );
         add(
             "BUTTON",
-            "Browse…",
+            lang.pick("Browse…", "Обзор…"),
             WS_TABSTOP,
             ID_BROWSE,
             [368, 111, 88, 27],
         );
         for (id, text, on, y) in [
-            (ID_AUTOSTART, "Start with Windows", current.autostart, 152),
+            (
+                ID_AUTOSTART,
+                lang.pick("Start with Windows", "Запускать вместе с Windows"),
+                current.autostart,
+                152,
+            ),
             (
                 ID_DESKTOP,
-                "Create a desktop shortcut",
+                lang.pick(
+                    "Create a desktop shortcut",
+                    "Создать ярлык на рабочем столе",
+                ),
                 current.desktop,
                 178,
             ),
@@ -184,20 +207,30 @@ pub fn show(current: &Options) -> bool {
         add("STATIC", "", 0, ID_STATUS, [24, 212, 432, 18]);
         add(
             "BUTTON",
-            "Run without installing",
+            lang.pick("Run without installing", "Запустить без установки"),
             WS_TABSTOP,
             ID_RUN,
-            [24, 246, 160, 29],
+            [24, 246, 168, 29],
         );
         let ok = add(
             "BUTTON",
-            if updating { "Update" } else { "Install" },
+            if updating {
+                lang.pick("Update", "Обновить")
+            } else {
+                lang.pick("Install", "Установить")
+            },
             BS_DEFPUSHBUTTON | WS_TABSTOP,
             IDOK,
-            [272, 246, 92, 29],
+            [252, 246, 112, 29],
         );
         SendMessageW(ok, BCM_SETSHIELD, 0, isize::from(!install::is_admin()));
-        add("BUTTON", "Cancel", WS_TABSTOP, IDCANCEL, [372, 246, 84, 29]);
+        add(
+            "BUTTON",
+            lang.pick("Cancel", "Отмена"),
+            WS_TABSTOP,
+            IDCANCEL,
+            [372, 246, 84, 29],
+        );
         ShowWindow(hwnd, SW_SHOWNORMAL);
         SetFocus(ok);
 
@@ -225,7 +258,10 @@ fn set_text(hwnd: Handle, id: i32, text: &str) {
 }
 
 fn browse(hwnd: Handle) {
-    let title = wide("Choose where to put the snaptap folder");
+    let title = wide(Lang::current().pick(
+        "Choose where to put the snaptap folder",
+        "Выберите, где создать папку snaptap",
+    ));
     let mut name = [0u16; 260];
     let mut path = [0u16; 260];
     let info = BrowseInfo {
@@ -256,7 +292,10 @@ fn browse(hwnd: Handle) {
 fn start(hwnd: Handle) {
     let Some(dir) = install_path(&path_text(hwnd)) else {
         install::report(
-            "Enter a folder on a local drive, for example C:\\Program Files\\snaptap.",
+            Lang::current().pick(
+                "Enter a folder on a local drive, for example C:\\Program Files\\snaptap.",
+                "Укажите папку на локальном диске, например C:\\Program Files\\snaptap.",
+            ),
             true,
         );
         return;
@@ -283,7 +322,15 @@ fn start(hwnd: Handle) {
 
 fn set_installing(hwnd: Handle, on: bool) {
     INSTALLING.set(on);
-    set_text(hwnd, ID_STATUS, if on { "Installing…" } else { "" });
+    set_text(
+        hwnd,
+        ID_STATUS,
+        if on {
+            Lang::current().pick("Installing…", "Установка…")
+        } else {
+            ""
+        },
+    );
     for id in INPUTS {
         // SAFETY: plain call.
         unsafe { EnableWindow(GetDlgItem(hwnd, id), i32::from(!on)) };

@@ -4,6 +4,7 @@
 mod config;
 mod core;
 mod keys;
+mod lang;
 #[cfg(target_os = "linux")]
 mod linux;
 mod web;

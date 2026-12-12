@@ -262,6 +262,7 @@ unsafe extern "system" {
 unsafe extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> Handle;
     pub fn GetCurrentThreadId() -> u32;
+    pub fn GetUserDefaultUILanguage() -> u16;
     pub fn AttachConsole(pid: u32) -> i32;
     pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
     pub fn QueryFullProcessImageNameW(

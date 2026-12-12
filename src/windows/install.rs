@@ -20,6 +20,7 @@ use super::ffi::*;
 use super::window::{self, Opening};
 use super::{hook, setup};
 use crate::config::{self, Config};
+use crate::lang::Lang;
 use crate::web;
 
 const USAGE: &str = "usage: snaptap [install | uninstall | open | run]
@@ -451,7 +452,12 @@ pub fn spawn_uninstall(delete_config: bool) -> Result<(), String> {
 pub fn install(o: &Options) -> Result<(), String> {
     if !is_admin() {
         return match run_elevated(&o.to_params())? {
-            None => Err("Not installed: snaptap needs admin rights to install.".to_owned()),
+            None => Err(Lang::current()
+                .pick(
+                    "Not installed: snaptap needs admin rights to install.",
+                    "Не установлено: для установки нужны права администратора.",
+                )
+                .to_owned()),
             Some(0) => {
                 wait_for(true, Duration::from_secs(10));
                 open_ui();
@@ -493,7 +499,10 @@ pub fn install(o: &Options) -> Result<(), String> {
 /// Outside Program Files anyone may be able to replace files, and this exe is started as
 /// admin without asking. So there the folder gets the same permissions as in Program Files.
 fn create_dir(dir: &Path) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
+    fs::create_dir_all(dir).map_err(|e| {
+        let text = Lang::current().pick("Cannot create", "Не удалось создать");
+        format!("{text} {}: {e}", dir.display())
+    })?;
     if dir.parent().is_some_and(|p| same_path(p, &program_files())) {
         return Ok(());
     }
@@ -501,8 +510,12 @@ fn create_dir(dir: &Path) -> Result<(), String> {
         && fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some());
     if foreign {
         return Err(format!(
-            "{} already contains other files. Choose another folder.",
-            dir.display()
+            "{} {}",
+            dir.display(),
+            Lang::current().pick(
+                "already contains other files. Choose another folder.",
+                "уже содержит другие файлы. Выберите другую папку.",
+            )
         ));
     }
     let path = dir.to_string_lossy();
@@ -522,7 +535,11 @@ fn create_dir(dir: &Path) -> Result<(), String> {
 }
 
 fn copy_exe(src: &Path, exe: &Path) -> Result<(), String> {
-    let err = |e: io::Error| format!("Cannot copy snaptap to {}: {e}", exe.display());
+    let err = |e: io::Error| {
+        let text =
+            Lang::current().pick("Cannot copy snaptap to", "Не удалось скопировать snaptap в");
+        format!("{text} {}: {e}", exe.display())
+    };
     let tmp = exe.with_extension("exe.new");
     fs::copy(src, &tmp).map_err(err)?;
     // The old process may take a moment to exit and release its exe.
@@ -711,12 +728,16 @@ fn config_flag(delete: bool) -> &'static str {
 
 /// Whether to delete the settings too; None: don't uninstall after all.
 fn ask_delete_config() -> Option<bool> {
-    let text = wide(
+    let lang = Lang::current();
+    let text = wide(lang.pick(
         "Also delete your pairs and other settings?\n\n\
          Yes: remove snaptap and its settings.\n\
          No: remove snaptap, keep the settings for next time.",
-    );
-    let caption = wide("Uninstall snaptap");
+        "Удалить и ваши пары, и остальные настройки?\n\n\
+         Да: удалить snaptap вместе с настройками.\n\
+         Нет: удалить snaptap, а настройки оставить на будущее.",
+    ));
+    let caption = wide(lang.pick("Uninstall snaptap", "Удаление snaptap"));
     let kind = MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2;
     // SAFETY: both strings outlive the call.
     match unsafe { MessageBoxW(0, text.as_ptr(), caption.as_ptr(), kind) } {
@@ -763,7 +784,12 @@ fn uninstall(args: &[String]) -> Result<(), String> {
     if !is_admin() {
         let params = format!("uninstall {}", config_flag(delete_config));
         return match run_elevated(&params)? {
-            None => Err("Not removed: snaptap needs admin rights to uninstall.".to_owned()),
+            None => Err(Lang::current()
+                .pick(
+                    "Not removed: snaptap needs admin rights to uninstall.",
+                    "Не удалено: для удаления нужны права администратора.",
+                )
+                .to_owned()),
             Some(_) => Ok(()),
         };
     }
