@@ -51,7 +51,7 @@ fn default_path() -> PathBuf {
 #[cfg(windows)]
 fn default_path() -> PathBuf {
     let base =
-        env::var_os("ProgramData").map_or_else(|| PathBuf::from(r"C:ProgramData"), PathBuf::from);
+        env::var_os("ProgramData").map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from);
     base.join("snaptap").join("config.json")
 }
 

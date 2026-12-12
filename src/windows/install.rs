@@ -195,15 +195,15 @@ fn run_hidden(program: &str, args: &[&str]) -> Result<(), String> {
 
 /// Chromium browsers that can show a page as an app window (--app).
 const APP_BROWSERS: &[(&str, &str)] = &[
-    ("msedge.exe", r"MicrosoftEdgeApplication"),
-    ("chrome.exe", r"GoogleChromeApplication"),
-    ("brave.exe", r"BraveSoftwareBrave-BrowserApplication"),
-    ("vivaldi.exe", r"VivaldiApplication"),
+    ("msedge.exe", r"Microsoft\Edge\Application"),
+    ("chrome.exe", r"Google\Chrome\Application"),
+    ("brave.exe", r"BraveSoftware\Brave-Browser\Application"),
+    ("vivaldi.exe", r"Vivaldi\Application"),
 ];
 
 fn reg_app_path(root: Handle, exe: &str) -> Option<PathBuf> {
     let subkey = wide(&format!(
-        r"SoftwareMicrosoftWindowsCurrentVersionApp Paths{exe}"
+        r"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}"
     ));
     let mut buf = [0u16; 512];
     let mut len = (buf.len() * 2) as u32;
