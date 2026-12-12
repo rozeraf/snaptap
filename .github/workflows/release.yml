@@ -1,0 +1,68 @@
+# Pushing a tag vX.Y.Z builds and publishes the release.
+# Started by hand it only builds; the binaries are attached to the run.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    env:
+      LINUX: x86_64-unknown-linux-musl # static: runs on any distribution
+      WINDOWS: x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check that the tag is the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+
+      - name: Toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 musl-tools
+          rustup toolchain install stable --profile minimal --target "$LINUX" --target "$WINDOWS"
+          rustup default stable
+
+      - run: cargo test --locked
+      - run: cargo build --release --locked --target "$LINUX"
+      - run: cargo build --release --locked --target "$WINDOWS"
+
+      - name: Collect
+        run: |
+          mkdir dist
+          cp "target/$LINUX/release/snaptap" dist/snaptap-linux-x86_64
+          cp "target/$WINDOWS/release/snaptap.exe" dist/snaptap-windows-x86_64.exe
+          cd dist && sha256sum snaptap-* > SHA256SUMS && cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: snaptap
+          path: dist
+
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          {
+            echo "**Windows:** download [snaptap-windows-x86_64.exe]($url/releases/download/$GITHUB_REF_NAME/snaptap-windows-x86_64.exe) and run it."
+            echo "SmartScreen may warn because it is not signed: *More info → Run anyway*."
+            echo
+            echo "**Linux** (x86-64, systemd):"
+            echo '```sh'
+            echo "curl -fLo snaptap $url/releases/download/$GITHUB_REF_NAME/snaptap-linux-x86_64"
+            echo "chmod +x snaptap"
+            echo "sudo ./snaptap install"
+            echo '```'
+            echo "To update, do the same; your settings stay."
+            awk -v v="## ${GITHUB_REF_NAME#v} " 'index($0, v) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest --title "snaptap ${GITHUB_REF_NAME#v}" --notes-file notes.md
