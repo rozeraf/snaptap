@@ -6,7 +6,7 @@
 //! updated afterwards from a posted message, and config/enable/quit are
 //! picked up by a 100 ms timer.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -26,6 +26,8 @@ const MAGIC: usize = 0x534E_4150;
 const WM_PUBLISH: u32 = WM_APP + 1;
 /// A broken mapping must not turn every key press into a hook reinstall.
 const REHOOK_EVERY: Duration = Duration::from_secs(5);
+/// Raw Input reports a key well under a millisecond after the hook has seen it.
+const HOOK_SILENCE: Duration = Duration::from_millis(500);
 
 struct State {
     shared: Arc<Shared>,
@@ -40,11 +42,15 @@ struct State {
     enabled: bool,
     applied_rev: Option<u64>,
     publish_pending: bool,
+    /// The key we repeat and its timer, see Filter::repeating.
+    repeat: Option<(u16, usize)>,
     last_live: (Vec<u16>, Vec<u16>),
 }
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    /// When Windows last called the hook, for any event.
+    static LAST_HOOK: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 fn pairs(cfg: &Config) -> Vec<(u16, u16)> {
@@ -89,6 +95,7 @@ fn inject(events: &[Option<(u16, bool)>; 2]) {
 
 unsafe extern "system" fn hook_proc(code: i32, wparam: usize, lparam: isize) -> isize {
     if code == HC_ACTION {
+        LAST_HOOK.set(Some(Instant::now()));
         // SAFETY: for HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let k = unsafe { &*(lparam as *const KbdLlHook) };
         // Our own injections re-enter this hook from inside SendInput; other
@@ -125,6 +132,20 @@ fn on_key(code: u16, down: bool) -> Option<Decision> {
     })
 }
 
+/// The user's keyboard settings: delay before repeating and time between repeats, in ms.
+fn repeat_timing() -> (u32, u32) {
+    let (mut delay, mut speed) = (1u32, 31u32);
+    // SAFETY: both values are DWORD-sized.
+    unsafe {
+        SystemParametersInfoW(SPI_GETKEYBOARDDELAY, 0, (&raw mut delay).cast(), 0);
+        SystemParametersInfoW(SPI_GETKEYBOARDSPEED, 0, (&raw mut speed).cast(), 0);
+    }
+    // Delay 0..=3 is 250..1000 ms, speed 0..=31 is 2.5..30 per second. Timers fire on the
+    // next 15.6 ms tick; 3 ms less makes 33 ms two ticks, as keyboards do, and not three.
+    let interval = 31_000 / (78 + 852 * speed.min(31) / 31) - 3;
+    (250 * (delay.min(3) + 1), interval)
+}
+
 fn install_hook(instance: Handle) -> Handle {
     // SAFETY: the hook procedure stays valid for the life of the process.
     unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, hook_proc, instance, 0) }
@@ -133,11 +154,34 @@ fn install_hook(instance: Handle) -> Handle {
 impl State {
     fn publish(&mut self) {
         self.publish_pending = false;
+        self.arm_repeat();
         let snapshot = self.filter.snapshot();
         if snapshot != self.last_live {
             self.shared.set_live(&snapshot.0, &snapshot.1, None);
             self.last_live = snapshot;
         }
+    }
+
+    fn arm_repeat(&mut self) {
+        let want = self.filter.repeating();
+        if want == self.repeat.map(|(code, _)| code) {
+            return;
+        }
+        // SAFETY: timers of this thread.
+        unsafe {
+            if let Some((_, timer)) = self.repeat {
+                KillTimer(0, timer);
+            }
+            self.repeat = want.map(|code| (code, SetTimer(0, 0, repeat_timing().0, ptr::null())));
+        }
+    }
+
+    /// The key to repeat now if `timer` is the repeat timer.
+    fn repeat_due(&mut self, timer: usize) -> Option<u16> {
+        let (code, _) = self.repeat.filter(|&(_, t)| t == timer)?;
+        // SAFETY: changes our own timer from the initial delay to the repeat rate.
+        unsafe { SetTimer(0, timer, repeat_timing().1, ptr::null()) };
+        (self.filter.repeating() == Some(code)).then_some(code)
     }
 
     /// A key that reached Raw Input from a real keyboard, after the hook let it through.
@@ -150,9 +194,10 @@ impl State {
         let i = usize::from(code).min(self.raw_held.len() - 1);
         let pressed = down && !self.raw_held[i];
         self.raw_held[i] = down;
-        // The hook saw this event first; if it didn't, Windows has dropped the hook
-        // (it does so silently when the hook exceeds LowLevelHooksTimeout).
-        if self.enabled && self.filter.held(code) != down {
+        // The hook is called first; if it hasn't been lately, Windows has dropped it (it does
+        // so silently when the hook exceeds LowLevelHooksTimeout). Time, not key state: the
+        // hook may already have handled the next event of a quick tap.
+        if LAST_HOOK.get().is_none_or(|t| t.elapsed() > HOOK_SILENCE) {
             self.rehook();
         }
         if pressed {
@@ -324,6 +369,7 @@ pub fn run(interactive: bool) -> ExitCode {
         enabled: false,
         applied_rev: None,
         publish_pending: false,
+        repeat: None,
         last_live: (Vec::new(), Vec::new()),
     }));
     match message_window(instance) {
@@ -364,6 +410,19 @@ pub fn run(interactive: bool) -> ExitCode {
         while GetMessageW(&mut msg, 0, 0, 0) > 0 {
             match msg.message {
                 WM_TIMER => {
+                    // SendInput re-enters the hook, so no borrow may be held here.
+                    if let Some(code) =
+                        STATE.with_borrow_mut(|s| s.as_mut()?.repeat_due(msg.wparam))
+                    {
+                        inject(&[Some((code, true)), None]);
+                        // Released meanwhile: don't leave it pressed.
+                        let down = STATE
+                            .with_borrow(|s| s.as_ref().is_some_and(|s| s.filter.is_down(code)));
+                        if !down {
+                            inject(&[Some((code, false)), None]);
+                        }
+                        continue;
+                    }
                     let keep = STATE.with_borrow_mut(|s| s.as_mut().is_none_or(State::sync));
                     if !keep {
                         PostQuitMessage(0);

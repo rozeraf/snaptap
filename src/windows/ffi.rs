@@ -135,6 +135,8 @@ pub const KEYEVENTF_EXTENDEDKEY: u32 = 0x1;
 pub const KEYEVENTF_KEYUP: u32 = 0x2;
 pub const KEYEVENTF_SCANCODE: u32 = 0x8;
 pub const WM_TIMER: u32 = 0x113;
+pub const SPI_GETKEYBOARDSPEED: u32 = 0x0A;
+pub const SPI_GETKEYBOARDDELAY: u32 = 0x16;
 pub const WM_WTSSESSION_CHANGE: u32 = 0x2B1;
 pub const WM_APP: u32 = 0x8000;
 pub const WM_LBUTTONUP: u32 = 0x202;
@@ -203,6 +205,8 @@ unsafe extern "system" {
     pub fn PostThreadMessageW(thread: u32, msg: u32, wparam: usize, lparam: isize) -> i32;
     pub fn PostQuitMessage(code: i32);
     pub fn SetTimer(hwnd: Handle, id: usize, ms: u32, func: *const c_void) -> usize;
+    pub fn KillTimer(hwnd: Handle, id: usize) -> i32;
+    pub fn SystemParametersInfoW(action: u32, param: u32, data: *mut c_void, flags: u32) -> i32;
     pub fn RegisterClassW(class: *const WndClass) -> u16;
     pub fn CreateWindowExW(
         ex_style: u32,

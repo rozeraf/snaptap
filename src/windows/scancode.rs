@@ -74,6 +74,9 @@ pub struct Filter {
     tap: SnapTap<u16>,
     held: [bool; KEYS],
     out: [bool; KEYS],
+    /// The held key we pressed again ourselves. The keyboard only repeats the key
+    /// pressed last, so its repeats have to come from us.
+    restored: Option<u16>,
 }
 
 impl Filter {
@@ -82,6 +85,7 @@ impl Filter {
             tap: SnapTap::new(pairs),
             held: [false; KEYS],
             out: [false; KEYS],
+            restored: None,
         }
     }
 
@@ -90,6 +94,7 @@ impl Filter {
         self.tap.reset();
         self.held = [false; KEYS];
         self.out = [false; KEYS];
+        self.restored = None;
     }
 
     pub fn key(&mut self, code: u16, down: bool) -> Decision {
@@ -101,6 +106,17 @@ impl Filter {
             (false, _) => Ev::Up,
         };
         self.held[i] = down;
+        // With both keys of a pair held, only the active one may repeat.
+        if ev == Ev::Repeat {
+            return Decision {
+                swallow: !self.out[i],
+                ..Decision::default()
+            };
+        }
+        // A new press takes over repeating, like on a keyboard.
+        if down || self.restored == Some(code) {
+            self.restored = None;
+        }
         let outs = self.tap.handle(code, ev);
         let n = outs.iter().flatten().count();
         let mut d = Decision::default();
@@ -110,13 +126,22 @@ impl Filter {
                 return d;
             }
             d.inject[k] = Some((key, e != Ev::Up));
+            if e == Ev::Down && key != code {
+                self.restored = Some(key);
+            }
         }
         d.swallow = true;
         d
     }
 
-    pub fn held(&self, code: u16) -> bool {
-        self.held[usize::from(code).min(KEYS - 1)]
+    /// The key to send repeats for.
+    pub fn repeating(&self) -> Option<u16> {
+        self.restored
+    }
+
+    /// Whether applications see the key as down.
+    pub fn is_down(&self, code: u16) -> bool {
+        self.out[usize::from(code).min(KEYS - 1)]
     }
 
     /// Physically held keys and keys applications see as down.
@@ -173,7 +198,7 @@ mod tests {
             }
         );
         assert_eq!(f.snapshot(), (vec![A, D], vec![D]));
-        assert!(f.held(A) && f.held(D) && !f.held(X));
+        assert!(!f.is_down(A) && f.is_down(D));
         // D up must come before A down, so D is swallowed and both are injected.
         assert_eq!(
             f.key(D, false),
@@ -188,26 +213,40 @@ mod tests {
     }
 
     #[test]
-    fn repeats_of_a_suppressed_key_are_swallowed() {
+    fn only_the_active_key_repeats() {
         let mut f = Filter::new(&[(A, D)]);
         f.key(A, true);
         assert_eq!(f.key(A, true), pass(), "repeat while alone");
         f.key(D, true);
-        assert_eq!(
-            f.key(A, true),
-            Decision {
-                swallow: true,
-                inject: [None, None]
-            }
-        );
-        // core drops repeats while both keys are held; games only need the down state.
-        assert_eq!(
-            f.key(D, true),
-            Decision {
-                swallow: true,
-                inject: [None, None]
-            }
-        );
+        let swallowed = Decision {
+            swallow: true,
+            inject: [None, None],
+        };
+        assert_eq!(f.key(A, true), swallowed);
+        assert_eq!(f.key(D, true), pass());
+    }
+
+    #[test]
+    fn restored_key_repeats_until_released_or_taken_over() {
+        let mut f = Filter::new(&[(A, D)]);
+        f.key(A, true);
+        f.key(D, true);
+        assert_eq!(f.repeating(), None, "the keyboard repeats D itself");
+        f.key(D, false);
+        assert_eq!(f.repeating(), Some(A));
+        f.key(X, false);
+        assert_eq!(f.repeating(), Some(A), "another key's release");
+        f.key(A, false);
+        assert_eq!(f.repeating(), None);
+
+        for takeover in [X, D] {
+            let mut f = Filter::new(&[(A, D)]);
+            f.key(A, true);
+            f.key(D, true);
+            f.key(D, false);
+            f.key(takeover, true);
+            assert_eq!(f.repeating(), None);
+        }
     }
 
     #[test]
