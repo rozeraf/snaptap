@@ -18,7 +18,16 @@ use crate::windows::install;
 pub const ADDR: &str = "127.0.0.1:7878";
 const MAX_BODY: u64 = 64 * 1024;
 const INDEX: &str = include_str!("ui.html");
-const ICON: &str = include_str!("../assets/snaptap.svg");
+pub const ICON: &str = include_str!("../assets/snaptap.svg");
+/// Lets browsers install the page as an app.
+const MANIFEST: &str = r##"{
+  "name": "snaptap",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0c0d10",
+  "theme_color": "#0c0d10",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}"##;
 /// SSE comment interval; also how soon a closed page frees its thread.
 const LIVE_PING: Duration = Duration::from_secs(15);
 
@@ -251,6 +260,7 @@ fn handle(req: &mut Request, shared: &Shared, config_path: &Path, hosts: &[Strin
             }
             r
         }
+        (Method::Get, "/manifest.json") => respond(200, "application/manifest+json", MANIFEST),
         (Method::Get, "/icon.svg") => respond(200, "image/svg+xml", ICON),
         (Method::Get, "/api/state") => json_resp(200, &state_json(&shared.lock())),
         (Method::Get, "/api/live") => return Outcome::Live,
@@ -415,6 +425,7 @@ mod tests {
         let (code, body) = request(&f, "GET", "/", None, "", "");
         assert_eq!(code, 200);
         assert!(body.contains("<title>snaptap</title>"));
+        assert!(serde_json::from_str::<Value>(MANIFEST).is_ok());
         let (code, body) = request(&f, "GET", "/api/state", None, "", "");
         assert_eq!(code, 200);
         assert!(body.contains("\"enabled\":true"));

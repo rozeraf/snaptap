@@ -9,6 +9,7 @@ use crate::web;
 const BIN: &str = "/usr/local/bin/snaptap";
 const UNIT_PATH: &str = "/etc/systemd/system/snaptap.service";
 const DESKTOP_PATH: &str = "/usr/local/share/applications/snaptap.desktop";
+const ICON_PATH: &str = "/usr/local/share/icons/hicolor/scalable/apps/snaptap.svg";
 
 const UNIT: &str = "[Unit]
 Description=SnapTap kernel-level snap tap
@@ -30,7 +31,7 @@ Type=Application
 Name=SnapTap
 Comment=Snap tap settings
 Exec=/usr/local/bin/snaptap open
-Icon=input-keyboard
+Icon=snaptap
 Terminal=false
 Categories=Settings;
 ";
@@ -88,10 +89,12 @@ fn try_install() -> io::Result<()> {
         fs::rename(&tmp, BIN)?;
     }
     fs::write(UNIT_PATH, UNIT)?;
-    if let Some(dir) = Path::new(DESKTOP_PATH).parent() {
-        fs::create_dir_all(dir)?;
+    for (path, content) in [(DESKTOP_PATH, DESKTOP), (ICON_PATH, web::ICON)] {
+        if let Some(dir) = Path::new(path).parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(path, content)?;
     }
-    fs::write(DESKTOP_PATH, DESKTOP)?;
 
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", "snaptap"])?;
@@ -113,7 +116,7 @@ pub fn uninstall() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let _ = systemctl(&["disable", "--now", "snaptap"]);
-    let result = [UNIT_PATH, DESKTOP_PATH, BIN]
+    let result = [UNIT_PATH, DESKTOP_PATH, ICON_PATH, BIN]
         .iter()
         .try_for_each(|p| remove(p))
         .and_then(|()| systemctl(&["daemon-reload"]));
