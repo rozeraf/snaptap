@@ -40,10 +40,10 @@ pub struct Config {
     /// Snap tap is on; kept so a restart doesn't turn it back on.
     #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
     pub enabled: bool,
-    /// Show the tray icon (Windows only).
+    /// Show the tray icon.
     #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
     pub tray: bool,
-    /// Open the UI in a window of its own instead of a browser tab (Windows only).
+    /// Open the UI in a window of its own instead of a browser tab.
     #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
     pub app_window: bool,
 }

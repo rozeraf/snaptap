@@ -16,6 +16,7 @@ use crate::keys;
 use crate::web::{self, DeviceInfo, Shared};
 
 pub mod install;
+pub mod tray;
 pub mod via;
 
 const EV_SYN: u16 = 0x00;
@@ -629,6 +630,7 @@ pub fn run() -> ExitCode {
         return ExitCode::FAILURE;
     };
 
+    shared.lock().autostart = install::autostart();
     web::spawn(shared.clone());
     println!("Web UI: {}", web::url());
 

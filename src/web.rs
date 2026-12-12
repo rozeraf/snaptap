@@ -11,7 +11,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 use crate::config::Config;
 use crate::keys;
 #[cfg(target_os = "linux")]
-use crate::linux::via;
+use crate::linux::{install, via};
 #[cfg(windows)]
 use crate::windows::install;
 
@@ -52,7 +52,7 @@ pub struct State {
     pub config: Config,
     pub config_rev: u64,
     pub devices: Vec<DeviceInfo>,
-    /// Starts at logon; None where the UI can't change it (Linux, not installed).
+    /// Starts at logon; None when not installed.
     pub autostart: Option<bool>,
 }
 
@@ -300,11 +300,8 @@ fn handle(req: &mut Request, shared: &Shared, hosts: &[String]) -> Outcome {
         (Method::Put, "/api/config") => put_config(req, shared),
         (Method::Post, "/api/enable") => set_enabled(shared, true),
         (Method::Post, "/api/disable") => set_enabled(shared, false),
-        #[cfg(windows)]
         (Method::Post, "/api/autostart/on") => set_autostart(shared, true),
-        #[cfg(windows)]
         (Method::Post, "/api/autostart/off") => set_autostart(shared, false),
-        #[cfg(windows)]
         (Method::Post, "/api/uninstall") => {
             match install::spawn_uninstall(query == "config=delete") {
                 Ok(()) => json_resp(200, &json!({ "ok": true })),
@@ -344,7 +341,6 @@ fn via_keymap(query: &str) -> Resp {
     }
 }
 
-#[cfg(windows)]
 fn set_autostart(shared: &Shared, on: bool) -> Resp {
     if let Err(e) = install::set_autostart(on) {
         return error(500, &format!("cannot change autostart: {e}"));

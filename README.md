@@ -90,12 +90,15 @@ sudo ./target/release/snaptap install
 ```
 
 `install` copies the binary to `/usr/local/bin/snaptap`, enables and starts `snaptap.service`
-(root, required for EVIOCGRAB), adds a "SnapTap" entry to the app menu and opens the web UI.
-Run it again after rebuilding to update.
+(root, required for EVIOCGRAB), adds a tray icon (`snaptap-tray.service`, a user unit that starts with the desktop
+session) and a "SnapTap" entry in the app menu, and opens the web UI. Run it again after rebuilding to update.
+
+The tray icon needs a desktop or panel with StatusNotifierItem support and `graphical-session.target`;
+elsewhere start `snaptap tray` yourself.
 
 ```zsh
-snaptap open              # open the web UI
-sudo snaptap uninstall    # stop and remove everything except the config
+snaptap open              # start snaptap if it was stopped and open the web UI
+sudo snaptap uninstall    # stop and remove everything except the config (--delete-config: that too)
 journalctl -u snaptap -f  # logs
 ```
 
@@ -107,7 +110,9 @@ The daemon serves it on <http://127.0.0.1:7878> (localhost only):
 - ANSI and ISO layouts; QMK/VIA keyboards can show their own (see below);
 - the switch next to the status releases or re-grabs the keyboards without stopping the daemon, and is remembered
   across restarts;
-- **⋯ → Stop snaptap** ends the daemon and the UI; it stays stopped until `sudo systemctl start snaptap` or reboot.
+- **⋯**: tray icon, own window (with a Chromium browser) or default browser, start at boot, stop, uninstall;
+- **⋯ → Stop snaptap** ends the daemon and the UI; it stays stopped until you open SnapTap from the app menu,
+  run `sudo systemctl start snaptap`, or reboot.
 
 Pairs are stored in `/etc/snaptap/config.json` (override with `SNAPTAP_CONFIG`).
 After editing it by hand: `sudo systemctl reload snaptap`.

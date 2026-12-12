@@ -322,7 +322,7 @@
         <div id="settings" hidden>
           <label class="menu-row">Show the tray icon<button class="switch" id="set-tray" role="switch"></button></label>
           <label class="menu-row">Open in its own window<button class="switch" id="set-window" role="switch" title="Off: opens in your default browser"></button></label>
-          <label class="menu-row" id="row-autostart">Start with Windows<button class="switch" id="set-autostart" role="switch"></button></label>
+          <label class="menu-row" id="row-autostart"><span id="autostart-text"></span><button class="switch" id="set-autostart" role="switch"></button></label>
           <hr>
         </div>
         <button class="menu-item danger" id="kill" role="menuitem">
@@ -1001,7 +1001,7 @@ let lastConfigJson = "";
 function renderStartHints() {
   const hint = state.os === "windows"
     ? "open snaptap from the Start menu, or run snaptap.exe if you didn't install it."
-    : "<code>sudo systemctl start snaptap</code>";
+    : "open SnapTap from the app menu, or run <code>systemctl start snaptap</code>";
   for (const el of document.querySelectorAll("[data-start-hint]")) el.innerHTML = hint;
 }
 
@@ -1061,9 +1061,10 @@ function setSwitch(id, on) {
   $(id).classList.toggle("on", on);
   $(id).setAttribute("aria-checked", on);
 }
-// Windows only: Linux has no tray icon, and systemd handles the rest there.
 function renderSettings() {
-  $("settings").hidden = state.os !== "windows";
+  // On Linux all of it comes with the installation.
+  $("settings").hidden = state.os !== "windows" && state.autostart === null;
+  $("autostart-text").textContent = state.os === "windows" ? "Start with Windows" : "Start at boot";
   setSwitch("set-tray", config?.tray !== false);
   setSwitch("set-window", config?.app_window !== false);
   // null: not installed, so there is no autostart to change and nothing to uninstall.
@@ -1103,7 +1104,7 @@ $("set-tray").addEventListener("click", () => save({ ...structuredClone(config),
 $("set-window").addEventListener("click", () => {
   const on = config.app_window === false;
   save({ ...structuredClone(config), app_window: on });
-  toast(on ? "Next time it opens in its own window (needs Edge, Chrome, Brave or Vivaldi)." : "Next time it opens in your default browser.", "info");
+  toast(on ? "Next time it opens in its own window (needs Chromium, Chrome, Edge, Brave or Vivaldi)." : "Next time it opens in your default browser.", "info");
 });
 
 $("kill").addEventListener("click", () => {
