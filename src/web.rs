@@ -16,6 +16,7 @@ use crate::linux::via;
 pub const ADDR: &str = "127.0.0.1:7878";
 const MAX_BODY: u64 = 64 * 1024;
 const INDEX: &str = include_str!("ui.html");
+const ICON: &str = include_str!("../assets/snaptap.svg");
 /// SSE comment interval; also how soon a closed page frees its thread.
 const LIVE_PING: Duration = Duration::from_secs(15);
 
@@ -245,6 +246,7 @@ fn handle(req: &mut Request, shared: &Shared, config_path: &Path, hosts: &[Strin
             }
             r
         }
+        (Method::Get, "/icon.svg") => respond(200, "image/svg+xml", ICON),
         (Method::Get, "/api/state") => json_resp(200, &state_json(&shared.lock())),
         (Method::Get, "/api/live") => return Outcome::Live,
         (Method::Get, "/api/keys") => {
@@ -388,7 +390,7 @@ mod tests {
         let f = start("ui");
         let (code, body) = request(&f, "GET", "/", None, "", "");
         assert_eq!(code, 200);
-        assert!(body.contains("<title>SnapTap</title>"));
+        assert!(body.contains("<title>snaptap</title>"));
         let (code, body) = request(&f, "GET", "/api/state", None, "", "");
         assert_eq!(code, 200);
         assert!(body.contains("\"enabled\":true"));
