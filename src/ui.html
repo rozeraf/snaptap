@@ -296,6 +296,8 @@
   dialog::backdrop { background: rgba(8, 9, 12, .7); backdrop-filter: blur(3px); }
   dialog h2 { font-size: 17px; margin-bottom: 8px; }
   dialog p { color: var(--muted); margin: 0 0 20px; }
+  dialog .check { display: flex; align-items: center; gap: 10px; margin: 0 0 22px; cursor: pointer; }
+  dialog .check input { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--red); cursor: pointer; }
   dialog .actions { display: flex; justify-content: flex-end; gap: 10px; }
 
 </style>
@@ -329,7 +331,7 @@
         </button>
         <button class="menu-item danger" id="uninstall" role="menuitem" hidden>
           <b>Uninstall snaptap…</b>
-          <span>Removes the program from this PC, keeps your pairs.</span>
+          <span>Removes the program from this PC.</span>
         </button>
       </div>
     </div>
@@ -389,7 +391,8 @@
 
 <dialog id="confirm-remove">
   <h2>Uninstall snaptap?</h2>
-  <p>It stops and is removed from this PC together with its shortcuts and autostart. Your pairs and device names are kept in case you install it again.</p>
+  <p>It stops and is removed from this PC together with its shortcuts and autostart.</p>
+  <label class="check"><input type="checkbox" id="remove-config"> Also delete my pairs, device names and other settings</label>
   <div class="actions">
     <button class="btn" id="remove-cancel">Cancel</button>
     <button class="btn danger" id="remove-ok">Uninstall</button>
@@ -1078,16 +1081,18 @@ $("set-autostart").addEventListener("click", async () => {
   sw.disabled = false;
 });
 
-let removing = false;     // the page turns into "removed" once snaptap goes away
+// The uninstaller closes the app window; a browser tab turns into "removed" instead.
+let removing = false;
 $("uninstall").addEventListener("click", () => {
   $("menu").hidden = true;
+  $("remove-config").checked = false;
   $("confirm-remove").showModal();
 });
 $("remove-cancel").addEventListener("click", () => $("confirm-remove").close());
 $("remove-ok").addEventListener("click", async () => {
   $("confirm-remove").close();
   try {
-    await api("POST", "/api/uninstall");
+    await api("POST", "/api/uninstall" + ($("remove-config").checked ? "?config=delete" : ""));
     removing = true;
     toast("Uninstalling…", "info");
   } catch (e) {

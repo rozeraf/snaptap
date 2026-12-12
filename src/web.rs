@@ -275,7 +275,6 @@ fn handle(req: &mut Request, shared: &Shared, hosts: &[String]) -> Outcome {
     }
 
     let full = req.url().to_owned();
-    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] // only the VIA route reads it
     let (url, query) = full.split_once('?').unwrap_or((&full, ""));
     Outcome::Respond(match (method, url) {
         (Method::Get, "/") => {
@@ -306,10 +305,12 @@ fn handle(req: &mut Request, shared: &Shared, hosts: &[String]) -> Outcome {
         #[cfg(windows)]
         (Method::Post, "/api/autostart/off") => set_autostart(shared, false),
         #[cfg(windows)]
-        (Method::Post, "/api/uninstall") => match install::spawn_uninstall() {
-            Ok(()) => json_resp(200, &json!({ "ok": true })),
-            Err(e) => error(500, &e),
-        },
+        (Method::Post, "/api/uninstall") => {
+            match install::spawn_uninstall(query == "config=delete") {
+                Ok(()) => json_resp(200, &json!({ "ok": true })),
+                Err(e) => error(500, &e),
+            }
+        }
         (Method::Post, "/api/kill") => {
             return Outcome::Kill(json_resp(200, &json!({ "ok": true })));
         }

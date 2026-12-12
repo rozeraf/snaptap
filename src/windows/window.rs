@@ -106,6 +106,22 @@ impl Opening {
     }
 }
 
+/// Closes the UI's app windows. Browser tabs have other titles and stay.
+pub fn close_all() {
+    let (class, title) = (wide(CLASS), wide(TITLE));
+    let mut hwnd = 0;
+    // SAFETY: the strings outlive the calls; a handle that went away just ends the search.
+    unsafe {
+        loop {
+            hwnd = FindWindowExW(0, hwnd, class.as_ptr(), title.as_ptr());
+            if hwnd == 0 {
+                return;
+            }
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        }
+    }
+}
+
 /// Normal top-level Chromium windows, not its menus and tooltips.
 fn browser_windows() -> Vec<Handle> {
     let class = wide(CLASS);

@@ -32,7 +32,7 @@ From a terminal:
 
 ```cmd
 snaptap.exe install --dir D:\Apps\snaptap --desktop --no-autostart
-snaptap.exe uninstall
+snaptap.exe uninstall --delete-config
 ```
 
 ### Use
@@ -45,7 +45,7 @@ snaptap.exe uninstall
 - Snap tap stays on or off across restarts, the way you left it.
 - Snap tap applies to all keyboards at once: the hook can't tell them apart.
 
-Settings are in `C:\ProgramData\snaptap\config.json`, the log in `snaptap.log` next to it. Uninstalling keeps them.
+Settings are in `C:\ProgramData\snaptap\config.json`, the log in `snaptap.log` next to it. Uninstalling asks whether to delete them.
 
 ### Problems
 

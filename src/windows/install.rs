@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use std::{env, io, mem, ptr, thread};
 
 use super::ffi::*;
-use super::window::Opening;
+use super::window::{self, Opening};
 use super::{hook, setup};
 use crate::config::{self, Config};
 use crate::web;
@@ -27,7 +27,8 @@ const USAGE: &str = "usage: snaptap [install | uninstall | open | run]
   (no command)  installed: open the web UI; otherwise show the installer
   install       install or update snaptap (asks for admin rights)
                 --dir PATH, --[no-]autostart, --[no-]desktop (desktop shortcut)
-  uninstall     stop and remove snaptap, keep the config
+  uninstall     stop and remove snaptap, keep the settings
+                --delete-config to delete them too
   open          start snaptap if needed and open the web UI
   run           run in the foreground (web UI on http://127.0.0.1:7878)";
 
@@ -57,7 +58,7 @@ pub fn main() -> ExitCode {
         }
         Some("run") => return daemon(false),
         Some("install") => Options::parse(&args[1..]).and_then(|o| install(&o)),
-        Some("uninstall") => uninstall(),
+        Some("uninstall") => uninstall(&args[1..]),
         Some("open") => open(),
         Some("-h" | "--help") => {
             println!("{USAGE}");
@@ -439,9 +440,9 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
 }
 
 /// Starts the uninstaller as a separate process, which stops this one.
-pub fn spawn_uninstall() -> Result<(), String> {
+pub fn spawn_uninstall(delete_config: bool) -> Result<(), String> {
     Command::new(current_exe()?)
-        .arg("uninstall")
+        .args(["uninstall", config_flag(delete_config)])
         .spawn()
         .map(drop)
         .map_err(|e| format!("Cannot start the uninstaller: {e}"))
@@ -700,9 +701,68 @@ fn write_uninstall_entry(exe: &Path) -> io::Result<()> {
     result
 }
 
-fn uninstall() -> Result<(), String> {
+fn config_flag(delete: bool) -> &'static str {
+    if delete {
+        "--delete-config"
+    } else {
+        "--keep-config"
+    }
+}
+
+/// Whether to delete the settings too; None: don't uninstall after all.
+fn ask_delete_config() -> Option<bool> {
+    let text = wide(
+        "Also delete your pairs and other settings?\n\n\
+         Yes: remove snaptap and its settings.\n\
+         No: remove snaptap, keep the settings for next time.",
+    );
+    let caption = wide("Uninstall snaptap");
+    let kind = MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2;
+    // SAFETY: both strings outlive the call.
+    match unsafe { MessageBoxW(0, text.as_ptr(), caption.as_ptr(), kind) } {
+        IDYES => Some(true),
+        IDNO => Some(false),
+        _ => None,
+    }
+}
+
+/// Only files we write ourselves; the folder goes if nothing else is in it.
+fn delete_config_files() -> Result<(), String> {
+    let path = config::path();
+    for name in ["window.json", "snaptap.log", "snaptap.log.old"] {
+        let _ = fs::remove_file(path.with_file_name(name));
+    }
+    let _ = fs::remove_file(path.with_extension("json.tmp"));
+    match fs::remove_file(&path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            return Err(format!(
+                "snaptap is removed, but not {}: {e}",
+                path.display()
+            ));
+        }
+        _ => {}
+    }
+    if let Some(dir) = path.parent() {
+        let _ = fs::remove_dir(dir);
+    }
+    Ok(())
+}
+
+fn uninstall(args: &[String]) -> Result<(), String> {
+    let delete_config = match args.first().map(String::as_str) {
+        Some("--delete-config") => true,
+        Some("--keep-config") => false,
+        Some(_) => return Err(USAGE.to_owned()),
+        None if console() => false,
+        // Started from "Installed apps".
+        None => match ask_delete_config() {
+            Some(delete) => delete,
+            None => return Ok(()),
+        },
+    };
     if !is_admin() {
-        return match run_elevated("uninstall")? {
+        let params = format!("uninstall {}", config_flag(delete_config));
+        return match run_elevated(&params)? {
             None => Err("Not removed: snaptap needs admin rights to uninstall.".to_owned()),
             Some(_) => Ok(()),
         };
@@ -710,6 +770,7 @@ fn uninstall() -> Result<(), String> {
     // Read before the registry entry they come from is gone.
     let (exe, dir, running_installed) = (installed_exe(), install_dir(), is_installed());
     stop_running();
+    window::close_all();
     let _ = run_hidden("schtasks", &["/Delete", "/TN", TASK, "/F"]);
     let _ = fs::remove_file(shortcut_path());
     let _ = fs::remove_file(desktop_shortcut());
@@ -717,18 +778,14 @@ fn uninstall() -> Result<(), String> {
     // SAFETY: plain call with a valid string.
     unsafe { RegDeleteKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), KEY_WOW64_64KEY, 0) };
 
-    report(
-        &format!(
-            "snaptap is removed. Its settings stay in {}.",
-            config::path()
-                .parent()
-                .map_or_else(String::new, |p| p.display().to_string())
-        ),
-        false,
-    );
+    let config_deleted = if delete_config {
+        delete_config_files()
+    } else {
+        println!("Settings kept: {}", config::path().display());
+        Ok(())
+    };
     if running_installed {
         // A running exe can't delete itself: cmd retries until this process has exited.
-        // After the message, which may stay open for any length of time.
         let _ = Command::new("cmd")
             .raw_arg(format!(
                 "/c for /l %i in (1,1,30) do @(del /f /q \"{0}\" 2>nul & \
@@ -743,5 +800,5 @@ fn uninstall() -> Result<(), String> {
         let _ = fs::remove_file(&exe);
         let _ = fs::remove_dir(&dir);
     }
-    Ok(())
+    config_deleted
 }

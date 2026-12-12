@@ -371,6 +371,12 @@ pub const INFINITE: u32 = u32::MAX;
 pub const SEE_MASK_NOCLOSEPROCESS: u32 = 0x40;
 pub const SW_SHOWNORMAL: i32 = 1;
 pub const MB_ICONERROR: u32 = 0x10;
+pub const MB_YESNOCANCEL: u32 = 0x3;
+pub const MB_ICONQUESTION: u32 = 0x20;
+/// "No" is preselected.
+pub const MB_DEFBUTTON2: u32 = 0x100;
+pub const IDYES: i32 = 6;
+pub const IDNO: i32 = 7;
 pub const MB_ICONINFORMATION: u32 = 0x40;
 pub const HKEY_LOCAL_MACHINE: Handle = 0x8000_0002u32 as i32 as Handle;
 pub const HKEY_CURRENT_USER: Handle = 0x8000_0001u32 as i32 as Handle;
