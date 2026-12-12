@@ -34,6 +34,8 @@ the old versions are on the [releases page](https://github.com/rozeraf/snaptap/r
 - **windows:** remember the place and size of the UI window
 - **windows:** uninstall can delete the settings and closes the UI window
 - **linux:** tray icon, app window, autostart and uninstall in the UI
+- Russian and English
+- **ui:** warn about games that forbid snap tap or have an anti-cheat
 
 ### Fixed
 
