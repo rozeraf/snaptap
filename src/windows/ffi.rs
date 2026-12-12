@@ -280,6 +280,56 @@ pub struct ShellExecuteInfo {
     pub process: Handle,
 }
 
+pub const IDOK: i32 = 1;
+pub const IDCANCEL: i32 = 2;
+pub const WM_DESTROY: u32 = 0x2;
+pub const WM_SETFONT: u32 = 0x30;
+pub const WM_COMMAND: u32 = 0x111;
+pub const WM_CTLCOLORSTATIC: u32 = 0x138;
+pub const WM_CLOSE: u32 = 0x10;
+pub const WS_CHILD_VISIBLE: u32 = 0x5000_0000;
+pub const WS_TABSTOP: u32 = 0x1_0000;
+/// WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+pub const WS_FIXED_WINDOW: u32 = 0xCA_0000;
+pub const WS_EX_CLIENTEDGE: u32 = 0x200;
+pub const ES_AUTOHSCROLL: u32 = 0x80;
+pub const BS_DEFPUSHBUTTON: u32 = 0x1;
+pub const BS_AUTOCHECKBOX: u32 = 0x3;
+pub const SS_ICON: u32 = 0x3;
+pub const STM_SETIMAGE: u32 = 0x172;
+pub const BM_GETCHECK: u32 = 0xF0;
+pub const BM_SETCHECK: u32 = 0xF1;
+pub const BCM_SETSHIELD: u32 = 0x160C;
+pub const SM_CXSCREEN: i32 = 0;
+pub const SM_CYSCREEN: i32 = 1;
+pub const WHITE_BRUSH: i32 = 0;
+pub const IDC_ARROW: usize = 32512;
+pub const COINIT_APARTMENTTHREADED: u32 = 2;
+/// BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
+pub const BIF_FOLDERS: u32 = 0x41;
+
+/// RECT
+#[repr(C)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+/// BROWSEINFOW
+#[repr(C)]
+pub struct BrowseInfo {
+    pub owner: Handle,
+    pub root: *const c_void,
+    pub display_name: *mut u16,
+    pub title: *const u16,
+    pub flags: u32,
+    pub callback: *const c_void,
+    pub lparam: isize,
+    pub image: i32,
+}
+
 pub const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
 pub const CP_OEMCP: u32 = 1;
 pub const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
@@ -287,12 +337,8 @@ pub const STD_ERROR_HANDLE: u32 = -12i32 as u32;
 pub const INFINITE: u32 = u32::MAX;
 pub const SEE_MASK_NOCLOSEPROCESS: u32 = 0x40;
 pub const SW_SHOWNORMAL: i32 = 1;
-pub const MB_YESNOCANCEL: u32 = 0x3;
 pub const MB_ICONERROR: u32 = 0x10;
-pub const MB_ICONQUESTION: u32 = 0x20;
 pub const MB_ICONINFORMATION: u32 = 0x40;
-pub const IDYES: i32 = 6;
-pub const IDNO: i32 = 7;
 pub const HKEY_LOCAL_MACHINE: Handle = 0x8000_0002u32 as i32 as Handle;
 pub const HKEY_CURRENT_USER: Handle = 0x8000_0001u32 as i32 as Handle;
 pub const KEY_WRITE: u32 = 0x2_0006;
@@ -303,6 +349,19 @@ pub const REG_DWORD: u32 = 4;
 
 #[link(name = "user32")]
 unsafe extern "system" {
+    pub fn GetDlgItem(hwnd: Handle, id: i32) -> Handle;
+    pub fn SendMessageW(hwnd: Handle, msg: u32, wparam: usize, lparam: isize) -> isize;
+    pub fn SetWindowTextW(hwnd: Handle, text: *const u16) -> i32;
+    pub fn GetWindowTextW(hwnd: Handle, buf: *mut u16, len: i32) -> i32;
+    pub fn EnableWindow(hwnd: Handle, enable: i32) -> i32;
+    pub fn ShowWindow(hwnd: Handle, cmd: i32) -> i32;
+    pub fn DestroyWindow(hwnd: Handle) -> i32;
+    pub fn SetFocus(hwnd: Handle) -> Handle;
+    pub fn IsDialogMessageW(hwnd: Handle, msg: *const Msg) -> i32;
+    pub fn TranslateMessage(msg: *const Msg) -> i32;
+    pub fn AdjustWindowRectEx(rect: *mut Rect, style: u32, menu: i32, ex_style: u32) -> i32;
+    pub fn GetDpiForSystem() -> u32;
+    pub fn LoadCursorW(instance: Handle, name: *const u16) -> Handle;
     pub fn LoadImageW(
         instance: Handle,
         name: *const u16,
@@ -351,6 +410,39 @@ unsafe extern "system" {
     ) -> Handle;
     pub fn ShellExecuteExW(info: *mut ShellExecuteInfo) -> i32;
     pub fn IsUserAnAdmin() -> i32;
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    pub fn SHBrowseForFolderW(info: *const BrowseInfo) -> *mut c_void;
+    pub fn SHGetPathFromIDListW(list: *const c_void, path: *mut u16) -> i32;
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    pub fn CoInitializeEx(reserved: *const c_void, mode: u32) -> i32;
+    pub fn CoTaskMemFree(p: *mut c_void);
+}
+
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    pub fn GetStockObject(index: i32) -> Handle;
+    pub fn CreateFontW(
+        height: i32,
+        width: i32,
+        escapement: i32,
+        orientation: i32,
+        weight: i32,
+        italic: u32,
+        underline: u32,
+        strikeout: u32,
+        charset: u32,
+        out_precision: u32,
+        clip_precision: u32,
+        quality: u32,
+        pitch: u32,
+        face: *const u16,
+    ) -> Handle;
 }
 
 #[link(name = "advapi32")]

@@ -10,6 +10,8 @@ pub mod install;
 mod raw;
 pub mod scancode;
 #[cfg(windows)]
+mod setup;
+#[cfg(windows)]
 mod tray;
 
 #[cfg(windows)]
@@ -28,6 +30,34 @@ pub fn device_id(path: &str) -> Option<String> {
     Some(format!("{}:{}", hex("VID_")?, hex("PID_")?))
 }
 
+/// The folder to install to for what the user typed or picked. Always a folder of our
+/// own: its permissions get changed and uninstalling removes it.
+pub fn install_path(input: &str) -> Option<String> {
+    let s = input.trim().trim_matches('"').replace('/', r"\");
+    let s = s.trim_end_matches('\\');
+    let (drive, rest) = s.split_once(':')?;
+    let ok = drive.len() == 1
+        && drive.bytes().all(|b| b.is_ascii_alphabetic())
+        && (rest.is_empty() || rest.starts_with('\\'))
+        && !rest.contains(|c: char| c.is_control() || "<>:\"|?*".contains(c))
+        && rest
+            .split('\\')
+            .skip(1)
+            .all(|p| !p.is_empty() && p != "." && p != "..");
+    if !ok {
+        return None;
+    }
+    let own = rest
+        .rsplit('\\')
+        .next()
+        .is_some_and(|last| last.eq_ignore_ascii_case("snaptap"));
+    Some(if own {
+        s.to_owned()
+    } else {
+        format!(r"{s}\snaptap")
+    })
+}
+
 /// Whether the scheduled task, as XML from schtasks, starts at logon.
 pub fn starts_at_logon(task_xml: &str) -> bool {
     task_xml
@@ -39,6 +69,33 @@ pub fn starts_at_logon(task_xml: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_path_is_our_own_folder() {
+        let p = |s| install_path(s);
+        assert_eq!(
+            p(r"C:\Program Files\snaptap").as_deref(),
+            Some(r"C:\Program Files\snaptap")
+        );
+        assert_eq!(p(r"D:\Games\").as_deref(), Some(r"D:\Games\snaptap"));
+        assert_eq!(
+            p("\"e:/apps/SnapTap/\" ").as_deref(),
+            Some(r"e:\apps\SnapTap")
+        );
+        assert_eq!(p(r"D:\").as_deref(), Some(r"D:\snaptap"));
+        for bad in [
+            "",
+            "snaptap",
+            r"\\server\share",
+            r"C:foo",
+            r"C:\a\..\b",
+            r"C:\a?b",
+            r"C:\\a",
+            r"CD:\a",
+        ] {
+            assert_eq!(p(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn logon_trigger_state() {

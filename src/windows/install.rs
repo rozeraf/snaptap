@@ -17,13 +17,14 @@ use std::time::{Duration, Instant};
 use std::{env, io, mem, ptr, thread};
 
 use super::ffi::*;
-use super::hook;
+use super::{hook, setup};
 use crate::{config, web};
 
 const USAGE: &str = "usage: snaptap [install | uninstall | open | run]
 
-  (no command)  installed: open the web UI; otherwise offer to install
-  install       install to Program Files and start at logon (asks for admin rights)
+  (no command)  installed: open the web UI; otherwise show the installer
+  install       install or update snaptap (asks for admin rights)
+                --dir PATH, --[no-]autostart, --[no-]desktop (desktop shortcut)
   uninstall     stop and remove snaptap, keep the config
   open          start snaptap if needed and open the web UI
   run           run in the foreground (web UI on http://127.0.0.1:7878)";
@@ -46,16 +47,14 @@ pub fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         None if is_installed() => open(),
         None if console() => return daemon(false),
-        None => match ask("Install snaptap?\n\n\
-             Yes: install it for this PC and start it with Windows (asks for admin rights).\n\
-             No: just run it now, until you sign out or stop it in the web UI.")
-        {
-            IDYES => install(None),
-            IDNO => return daemon(true),
-            _ => Ok(()),
-        },
+        None => {
+            if setup::show(&Options::current()) {
+                return daemon(true);
+            }
+            Ok(())
+        }
         Some("run") => return daemon(false),
-        Some("install") => install(args.get(1).cloned()),
+        Some("install") => Options::parse(&args[1..]).and_then(|o| install(&o)),
         Some("uninstall") => uninstall(),
         Some("open") => open(),
         Some("-h" | "--help") => {
@@ -103,7 +102,10 @@ fn log_to_file() {
     }
 }
 
-fn report(msg: &str, error: bool) {
+pub fn report(msg: &str, error: bool) {
+    if msg.is_empty() {
+        return;
+    }
     if console() {
         if error {
             eprintln!("{msg}");
@@ -122,22 +124,71 @@ fn report(msg: &str, error: bool) {
     unsafe { MessageBoxW(0, text.as_ptr(), caption.as_ptr(), icon) };
 }
 
-fn ask(msg: &str) -> i32 {
-    let (text, caption) = (wide(msg), wide("snaptap"));
-    // SAFETY: both strings outlive the call.
-    unsafe {
-        MessageBoxW(
-            0,
-            text.as_ptr(),
-            caption.as_ptr(),
-            MB_YESNOCANCEL | MB_ICONQUESTION,
+/// What the installer window and the command line can choose.
+pub struct Options {
+    pub dir: PathBuf,
+    pub autostart: bool,
+    pub desktop: bool,
+    /// Set by the non-elevated parent: the account to run snaptap for.
+    pub user: Option<String>,
+}
+
+impl Options {
+    /// The existing installation's choices, or the defaults.
+    fn current() -> Self {
+        Self {
+            dir: install_dir(),
+            autostart: !is_present() || task_autostart().unwrap_or(true),
+            desktop: desktop_shortcut().is_file(),
+            user: None,
+        }
+    }
+
+    fn parse(args: &[String]) -> Result<Self, String> {
+        let mut o = Self::current();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            let mut value = || args.next().ok_or(format!("{arg} needs a value"));
+            match arg.as_str() {
+                "--dir" => {
+                    let dir = value()?;
+                    o.dir = super::install_path(dir)
+                        .ok_or(format!(
+                            "Cannot install to {dir}: not a folder on a local drive"
+                        ))?
+                        .into();
+                }
+                "--user" => o.user = Some(value()?.clone()),
+                "--autostart" => o.autostart = true,
+                "--no-autostart" => o.autostart = false,
+                "--desktop" => o.desktop = true,
+                "--no-desktop" => o.desktop = false,
+                _ => return Err(USAGE.to_owned()),
+            }
+        }
+        Ok(o)
+    }
+
+    fn to_params(&self) -> String {
+        let no = |on| if on { "" } else { "no-" };
+        format!(
+            "install --user \"{}\" --dir \"{}\" --{}autostart --{}desktop",
+            current_user(),
+            self.dir.display(),
+            no(self.autostart),
+            no(self.desktop)
         )
     }
 }
 
+fn program_files() -> PathBuf {
+    env::var_os("ProgramFiles").map_or_else(|| r"C:\Program Files".into(), PathBuf::from)
+}
+
+/// Where snaptap is installed, or would be by default.
 fn install_dir() -> PathBuf {
-    let base = env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into());
-    Path::new(&base).join("snaptap")
+    reg_read(HKEY_LOCAL_MACHINE, UNINSTALL_KEY, Some("InstallLocation"))
+        .map_or_else(|| program_files().join("snaptap"), PathBuf::from)
 }
 
 fn installed_exe() -> PathBuf {
@@ -148,6 +199,12 @@ fn current_exe() -> Result<PathBuf, String> {
     env::current_exe().map_err(|e| format!("Cannot find snaptap.exe itself: {e}"))
 }
 
+/// Whether there is an installation, this exe or another.
+pub fn is_present() -> bool {
+    installed_exe().is_file()
+}
+
+/// Whether this exe is the installed one.
 fn is_installed() -> bool {
     env::current_exe().is_ok_and(|p| same_path(&p, &installed_exe()))
 }
@@ -201,26 +258,30 @@ const APP_BROWSERS: &[(&str, &str)] = &[
     ("vivaldi.exe", r"Vivaldi\Application"),
 ];
 
-fn reg_app_path(root: Handle, exe: &str) -> Option<PathBuf> {
-    let subkey = wide(&format!(
-        r"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}"
-    ));
+/// A string value (None: the key's default value).
+fn reg_read(root: Handle, key: &str, name: Option<&str>) -> Option<String> {
+    let (key, name) = (wide(key), name.map(wide));
     let mut buf = [0u16; 512];
     let mut len = (buf.len() * 2) as u32;
-    // SAFETY: buf holds len bytes; a null value name reads the default value.
+    // SAFETY: buf holds len bytes; the strings outlive the call.
     let rc = unsafe {
         RegGetValueW(
             root,
-            subkey.as_ptr(),
-            ptr::null(),
+            key.as_ptr(),
+            name.as_ref().map_or(ptr::null(), |n| n.as_ptr()),
             RRF_RT_REG_SZ,
             ptr::null_mut(),
             buf.as_mut_ptr().cast(),
             &mut len,
         )
     };
-    let path = PathBuf::from(from_wide(&buf).trim_matches('"'));
-    (rc == 0 && path.is_file()).then_some(path)
+    (rc == 0).then(|| from_wide(&buf))
+}
+
+fn reg_app_path(root: Handle, exe: &str) -> Option<PathBuf> {
+    let key = format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
+    let path = PathBuf::from(reg_read(root, &key, None)?.trim_matches('"'));
+    path.is_file().then_some(path)
 }
 
 fn app_browser() -> Option<PathBuf> {
@@ -292,7 +353,7 @@ fn open() -> Result<(), String> {
     Ok(())
 }
 
-fn is_admin() -> bool {
+pub fn is_admin() -> bool {
     // SAFETY: plain call.
     unsafe { IsUserAnAdmin() != 0 }
 }
@@ -348,15 +409,17 @@ fn stop_running() {
     }
 }
 
-/// Whether snaptap starts at logon; None when it isn't installed.
-pub fn autostart() -> Option<bool> {
-    if !is_installed() {
-        return None;
-    }
-    let xml = run_hidden("schtasks", &["/Query", "/TN", TASK, "/XML"]).unwrap_or_default();
+/// The task's logon trigger; None when there is no task.
+fn task_autostart() -> Option<bool> {
+    let xml = run_hidden("schtasks", &["/Query", "/TN", TASK, "/XML"]).ok()?;
     // ASCII is enough here; dropping NULs copes with UTF-16 output.
     let xml: Vec<u8> = xml.into_iter().filter(|&b| b != 0).collect();
     Some(super::starts_at_logon(&String::from_utf8_lossy(&xml)))
+}
+
+/// Whether snaptap starts at logon; None when it isn't installed.
+pub fn autostart() -> Option<bool> {
+    is_installed().then(|| task_autostart().unwrap_or(false))
 }
 
 /// Switches the task's logon trigger. The task itself stays enabled: the shortcut runs it.
@@ -373,10 +436,9 @@ pub fn spawn_uninstall() -> Result<(), String> {
         .map_err(|e| format!("Cannot start the uninstaller: {e}"))
 }
 
-fn install(user: Option<String>) -> Result<(), String> {
+pub fn install(o: &Options) -> Result<(), String> {
     if !is_admin() {
-        let params = format!("install \"{}\"", current_user());
-        return match run_elevated(&params)? {
+        return match run_elevated(&o.to_params())? {
             None => Err("Not installed: snaptap needs admin rights to install.".to_owned()),
             Some(0) => {
                 wait_for(true, Duration::from_secs(10));
@@ -384,34 +446,71 @@ fn install(user: Option<String>) -> Result<(), String> {
                 Ok(())
             }
             // The elevated process has reported the error itself.
-            Some(_) => Ok(()),
+            Some(_) => Err(String::new()),
         };
     }
-    let from_parent = user.is_some();
-    let user = user.unwrap_or_else(current_user);
+    let user = o.user.clone().unwrap_or_else(current_user);
     let src = current_exe()?;
-    let exe = installed_exe();
+    let old = installed_exe();
+    let exe = o.dir.join("snaptap.exe");
     stop_running();
+    create_dir(&o.dir)?;
     if !same_path(&src, &exe) {
         copy_exe(&src, &exe)?;
     }
-    create_task(&exe, &user, true)?;
-    create_shortcut(&exe)?;
+    create_task(&exe, &user, o.autostart)?;
+    create_shortcuts(&exe, o.desktop)?;
     write_uninstall_entry(&exe).map_err(|e| format!("Cannot register in Installed apps: {e}"))?;
+    if !same_path(&old, &exe)
+        && fs::remove_file(&old).is_ok()
+        && let Some(dir) = old.parent()
+    {
+        let _ = fs::remove_dir(dir);
+    }
     run_hidden("schtasks", &["/Run", "/TN", TASK])?;
     println!("Installed to {}", exe.display());
     // An elevated child gets the user from its parent, which opens the UI itself:
     // a browser started from here would run as admin.
-    if !from_parent {
+    if o.user.is_none() {
         wait_for(true, Duration::from_secs(10));
         open_ui();
     }
     Ok(())
 }
 
+/// Outside Program Files anyone may be able to replace files, and this exe is started as
+/// admin without asking. So there the folder gets the same permissions as in Program Files.
+fn create_dir(dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
+    if dir.parent().is_some_and(|p| same_path(p, &program_files())) {
+        return Ok(());
+    }
+    let foreign = !same_path(dir, &install_dir())
+        && fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some());
+    if foreign {
+        return Err(format!(
+            "{} already contains other files. Choose another folder.",
+            dir.display()
+        ));
+    }
+    let path = dir.to_string_lossy();
+    // Well-known SIDs, as group names are localized: Administrators, SYSTEM, Users.
+    let acl = [
+        "*S-1-5-32-544:(OI)(CI)F",
+        "*S-1-5-18:(OI)(CI)F",
+        "*S-1-5-32-545:(OI)(CI)RX",
+    ];
+    run_hidden("icacls", &[&path, "/setowner", "*S-1-5-32-544"])
+        .and_then(|_| {
+            let grant = ["/inheritance:r", "/grant:r", acl[0], acl[1], acl[2]];
+            run_hidden("icacls", &[&[&*path], &grant[..]].concat())
+        })
+        .map(drop)
+        .map_err(|e| format!("Cannot protect {path} from changes by other programs: {e}"))
+}
+
 fn copy_exe(src: &Path, exe: &Path) -> Result<(), String> {
     let err = |e: io::Error| format!("Cannot copy snaptap to {}: {e}", exe.display());
-    fs::create_dir_all(install_dir()).map_err(err)?;
     let tmp = exe.with_extension("exe.new");
     fs::copy(src, &tmp).map_err(err)?;
     // The old process may take a moment to exit and release its exe.
@@ -498,15 +597,27 @@ fn shortcut_path() -> PathBuf {
     Path::new(&base).join(r"Microsoft\Windows\Start Menu\Programs\snaptap.lnk")
 }
 
+fn desktop_shortcut() -> PathBuf {
+    let base = env::var_os("PUBLIC").unwrap_or_else(|| r"C:\Users\Public".into());
+    Path::new(&base).join(r"Desktop\snaptap.lnk")
+}
+
 fn ps_quote(s: &Path) -> String {
     format!("'{}'", s.to_string_lossy().replace('\'', "''"))
 }
 
-fn create_shortcut(exe: &Path) -> Result<(), String> {
+fn create_shortcuts(exe: &Path, desktop: bool) -> Result<(), String> {
+    let mut links = vec![ps_quote(&shortcut_path())];
+    if desktop {
+        links.push(ps_quote(&desktop_shortcut()));
+    } else {
+        let _ = fs::remove_file(desktop_shortcut());
+    }
     let script = format!(
-        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut({}); \
-         $s.TargetPath = {}; $s.Arguments = 'open'; $s.Description = 'snaptap settings'; $s.Save()",
-        ps_quote(&shortcut_path()),
+        "$ErrorActionPreference = 'Stop'; $w = New-Object -ComObject WScript.Shell; \
+         foreach ($p in {}) {{ $s = $w.CreateShortcut($p); $s.TargetPath = {}; \
+         $s.Arguments = 'open'; $s.Description = 'snaptap settings'; $s.Save() }}",
+        links.join(", "),
         ps_quote(exe)
     );
     run_hidden(
@@ -566,7 +677,9 @@ fn write_uninstall_entry(exe: &Path) -> io::Result<()> {
         reg_str(key, "DisplayName", "snaptap")?;
         reg_str(key, "DisplayVersion", env!("CARGO_PKG_VERSION"))?;
         reg_str(key, "DisplayIcon", &exe_s)?;
-        reg_str(key, "InstallLocation", &install_dir().to_string_lossy())?;
+        if let Some(dir) = exe.parent() {
+            reg_str(key, "InstallLocation", &dir.to_string_lossy())?;
+        }
         reg_str(key, "UninstallString", &format!("\"{exe_s}\" uninstall"))?;
         reg_set(key, "NoModify", REG_DWORD, &1u32.to_le_bytes())?;
         reg_set(key, "NoRepair", REG_DWORD, &1u32.to_le_bytes())
@@ -583,9 +696,12 @@ fn uninstall() -> Result<(), String> {
             Some(_) => Ok(()),
         };
     }
+    // Read before the registry entry they come from is gone.
+    let (exe, dir, running_installed) = (installed_exe(), install_dir(), is_installed());
     stop_running();
     let _ = run_hidden("schtasks", &["/Delete", "/TN", TASK, "/F"]);
     let _ = fs::remove_file(shortcut_path());
+    let _ = fs::remove_file(desktop_shortcut());
     let subkey = wide(UNINSTALL_KEY);
     // SAFETY: plain call with a valid string.
     unsafe { RegDeleteKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), KEY_WOW64_64KEY, 0) };
@@ -599,9 +715,7 @@ fn uninstall() -> Result<(), String> {
         ),
         false,
     );
-    let exe = installed_exe();
-    let dir = install_dir();
-    if is_installed() {
+    if running_installed {
         // A running exe can't delete itself: cmd retries until this process has exited.
         // After the message, which may stay open for any length of time.
         let _ = Command::new("cmd")
