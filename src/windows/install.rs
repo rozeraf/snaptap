@@ -83,6 +83,7 @@ fn console() -> bool {
 }
 
 fn daemon(interactive: bool) -> ExitCode {
+    data::set_daemon();
     if is_admin()
         && let Err(e) = data::protect(&current_user(), false)
     {
@@ -476,7 +477,7 @@ pub fn install(o: &Options) -> Result<(), String> {
     let exe = dir.join("snaptap.exe");
     stop_running();
     data::protect(&user, true)?;
-    data::import_portable_config();
+    data::import_own_config();
     fs::create_dir_all(&dir).map_err(|e| {
         let text = Lang::current().pick("Cannot create", "Не удалось создать");
         format!("{text} {}: {e}", dir.display())
@@ -752,6 +753,7 @@ fn ask_delete_config() -> Option<bool> {
 
 /// Only files we write ourselves; the folder goes if nothing else is in it.
 fn delete_config_files() -> Result<(), String> {
+    data::remove_old_folders();
     let path = config::path();
     for name in ["window.json", "snaptap.log", "snaptap.log.old"] {
         let _ = fs::remove_file(path.with_file_name(name));

@@ -5,12 +5,15 @@
 //! from environment variables, which programs without admin rights can set for us.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs, io, ptr};
 
 use super::ffi::*;
 use super::install;
 use crate::config::{self, Config};
+
+const OLD_FOLDER: &str = "snaptap.old-";
 
 fn known_folder(id: &Guid) -> PathBuf {
     let mut path: *mut u16 = ptr::null_mut();
@@ -55,22 +58,61 @@ pub fn explorer() -> PathBuf {
     system_folder(GetSystemWindowsDirectoryW).join("explorer.exe")
 }
 
-/// Installed or elevated: the protected folder. Otherwise one of the user's own.
-pub fn config_path() -> PathBuf {
-    if install::is_admin() || install::is_present() {
-        return known_folder(&FOLDER_PROGRAM_DATA).join(r"snaptap\config.json");
-    }
-    env::var_os("SNAPTAP_CONFIG").map_or_else(portable_config, PathBuf::from)
+/// This process is the daemon rather than one that talks to it.
+static DAEMON: AtomicBool = AtomicBool::new(false);
+
+pub fn set_daemon() {
+    DAEMON.store(true, Ordering::Relaxed);
 }
 
-/// Where snaptap keeps its settings when run without installing and without admin rights.
-fn portable_config() -> PathBuf {
-    known_folder(&FOLDER_LOCAL_APP_DATA).join(r"snaptap\config.json")
+/// With admin rights in the protected folder, without them in one of the user's own.
+pub fn config_path() -> PathBuf {
+    let (protected, own) = (protected_config(), own_config());
+    if install::is_admin() {
+        return protected;
+    }
+    if DAEMON.load(Ordering::Relaxed) {
+        return own;
+    }
+    // That of the running daemon, which wrote its token last.
+    let started = |config: &Path| {
+        let token = fs::metadata(config.with_file_name("token"));
+        token.and_then(|m| m.modified()).ok()
+    };
+    match (started(&protected), started(&own)) {
+        (None, None) if install::is_present() => protected,
+        (p, o) if p > o => protected,
+        _ => own,
+    }
+}
+
+fn protected_config() -> PathBuf {
+    known_folder(&FOLDER_PROGRAM_DATA).join(r"snaptap\config.json")
+}
+
+fn own_config() -> PathBuf {
+    env::var_os("SNAPTAP_CONFIG").map_or_else(
+        || known_folder(&FOLDER_LOCAL_APP_DATA).join(r"snaptap\config.json"),
+        PathBuf::from,
+    )
+}
+
+/// Folders that protect() has put aside.
+pub fn remove_old_folders() {
+    let Ok(entries) = fs::read_dir(known_folder(&FOLDER_PROGRAM_DATA)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(OLD_FOLDER) {
+            // Doesn't follow links.
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// For a first installation: what the user has set up while trying it out.
-pub fn import_portable_config() {
-    let (from, to) = (portable_config(), config::path());
+pub fn import_own_config() {
+    let (from, to) = (own_config(), config::path());
     if from.is_file()
         && !to.exists()
         && let Err(e) = Config::load(&from).save(&to)
@@ -95,10 +137,10 @@ pub fn token() -> io::Result<String> {
     fs::read_to_string(token_path())
 }
 
-/// Of whichever snaptap may be running, installed or not. Versions before 0.2.0 need none.
+/// Of whichever snaptap may be running, with admin rights or not. Older ones need none.
 pub fn tokens() -> Vec<String> {
-    let portable = portable_config().with_file_name("token");
-    let found = [token(), fs::read_to_string(portable)];
+    let found = [protected_config(), own_config()]
+        .map(|config| fs::read_to_string(config.with_file_name("token")));
     found.into_iter().flatten().chain([String::new()]).collect()
 }
 
@@ -196,7 +238,7 @@ pub fn protect(user: &str, installing: bool) -> Result<(), String> {
             config = Some(Config::load(&path));
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        let old = format!("snaptap.old-{}", now.map_or(0, |d| d.as_secs()));
+        let old = format!("{OLD_FOLDER}{}", now.map_or(0, |d| d.as_secs()));
         // The old process may take a moment to exit and release its log.
         install::rename_patiently(dir, &dir.with_file_name(old))
             .map_err(|e| format!("Cannot replace {}: {e}", dir.display()))?;

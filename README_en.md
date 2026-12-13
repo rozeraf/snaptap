@@ -87,6 +87,9 @@ delete that value and sign in again.
 **Linux: no tray icon.** The desktop or panel must support StatusNotifierItem (GNOME needs the AppIndicator extension)
 and `graphical-session.target`; without the latter, start `snaptap tray` with your session yourself.
 
+**Linux: "Open snaptap again" or no tray icon over SSH, VNC or xrdp.** Only the user at the computer itself gets
+access to the settings. Everything else works.
+
 **Linux: "Cannot open /dev/uinput".** Load the module, now and at every boot:
 
 ```sh

@@ -1,5 +1,5 @@
 use std::io::{self, Cursor, Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -237,29 +237,31 @@ fn live_json(held: &[u16], output: &[u16], source: Option<(&str, u16)>) -> Strin
 
 /// Returns false if the port could not be opened.
 pub fn spawn(shared: Arc<Shared>) -> bool {
-    match Server::http(ADDR) {
-        Ok(mut server) => {
-            thread::spawn(move || {
-                loop {
-                    serve(&server, &shared);
-                    // tiny_http gives up when it can't accept a connection, for example
-                    // with too many open.
-                    eprintln!("Web UI stopped listening, starting it again.");
-                    drop(server);
-                    server = loop {
-                        thread::sleep(Duration::from_secs(1));
-                        if let Ok(s) = Server::http(ADDR) {
-                            break s;
-                        }
-                    };
-                }
-            });
+    match TcpListener::bind(ADDR) {
+        Ok(listener) => {
+            thread::spawn(move || keep_serving(&listener, &shared));
             true
         }
         Err(e) => {
             eprintln!("Web UI disabled: cannot listen on {ADDR}: {e}");
             false
         }
+    }
+}
+
+/// tiny_http gives up when it can't accept a connection, for example with too many open.
+/// The port stays ours meanwhile: whoever got it would be sent our token.
+fn keep_serving(listener: &TcpListener, shared: &Arc<Shared>) {
+    loop {
+        let server = listener
+            .try_clone()
+            .map_err(Into::into)
+            .and_then(|l| Server::from_listener(l, None));
+        if let Ok(server) = server {
+            serve(&server, shared);
+            eprintln!("Web UI stopped answering, starting it again.");
+        }
+        thread::sleep(Duration::from_secs(1));
     }
 }
 
@@ -274,11 +276,30 @@ enum Outcome {
 fn serve(server: &Server, shared: &Arc<Shared>) {
     let port = server.server_addr().to_ip().map_or(0, |a| a.port());
     let hosts = Arc::new([format!("127.0.0.1:{port}"), format!("localhost:{port}")]);
-    for req in server.incoming_requests() {
-        let (shared, hosts) = (Arc::clone(shared), Arc::clone(&hosts));
-        // A thread each: a client that stalls while sending must not block the others.
-        let _ = thread::Builder::new().spawn(move || answer(req, &shared, &*hosts));
+    // tiny_http's accepting thread may die without telling us, so ask it after a while.
+    let mut probe = None;
+    loop {
+        let patience = if probe.is_some() { 5 } else { 30 };
+        match server.recv_timeout(Duration::from_secs(patience)) {
+            Ok(Some(req)) => {
+                probe = None;
+                let (shared, hosts) = (Arc::clone(shared), Arc::clone(&hosts));
+                // A thread each: a client that stalls while sending must not block the others.
+                let _ = thread::Builder::new().spawn(move || answer(req, &shared, &*hosts));
+            }
+            Ok(None) if probe.is_none() => probe = send_probe(port).ok(),
+            Ok(None) | Err(_) => return,
+        }
     }
+}
+
+fn send_probe(port: u16) -> io::Result<TcpStream> {
+    let mut s = TcpStream::connect(("127.0.0.1", port))?;
+    write!(
+        s,
+        "GET /icon.svg HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+    )?;
+    Ok(s)
 }
 
 fn answer(mut req: Request, shared: &Shared, hosts: &[String]) {
@@ -511,12 +532,12 @@ mod tests {
     }
 
     fn start(name: &str) -> Fixture {
-        let server = Server::http("127.0.0.1:0").unwrap();
-        let port = server.server_addr().to_ip().unwrap().port();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
         let path = env::temp_dir().join(format!("snaptap-web-{}-{name}.json", std::process::id()));
         let shared = Arc::new(Shared::new(Config::default(), path.clone()).unwrap());
         let s = shared.clone();
-        thread::spawn(move || serve(&server, &s));
+        thread::spawn(move || keep_serving(&listener, &s));
         Fixture { port, shared, path }
     }
 
@@ -548,10 +569,12 @@ mod tests {
         extra: &str,
         body: &str,
     ) -> (u16, String) {
-        let mut out = String::new();
+        let mut out = Vec::new();
         send(f, method, path, host, extra, body)
-            .read_to_string(&mut out)
+            .read_to_end(&mut out)
             .unwrap();
+        // Chunks may end in the middle of a character.
+        let out = String::from_utf8_lossy(&out);
         let code = out[9..12].parse().unwrap();
         let body = out
             .split_once("\r\n\r\n")

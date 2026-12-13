@@ -129,9 +129,6 @@
   .grid > .card { display: flex; flex-direction: column; }
   .card-foot { margin: auto 0 0; padding-top: 14px; color: var(--muted); font-size: 12px; display: flex; gap: 8px; align-items: flex-start; }
   .card-foot svg { width: 15px; height: 15px; flex: none; margin-top: 1px; color: var(--green); }
-  .foot { margin: 20px 0 0; text-align: center; color: var(--muted); font-size: 12px; }
-  .foot a { color: var(--accent); text-decoration: none; }
-  .foot a:hover { text-decoration: underline; }
   @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } :root { --u: 36px; --gap: 4px; } }
 
   .risk {
@@ -401,7 +398,6 @@
       <p class="card-foot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span id="devices-foot-text">Turning snap tap off for a device never blocks it: its keys just pass through as is.</span></p>
     </section>
   </div>
-  <p class="foot">These settings also work in any browser on this PC: <a href="http://localhost:7878/" target="_blank" rel="noopener">localhost:7878</a></p>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -470,7 +466,6 @@ const RU = {
   "Both held: the last one pressed wins. Click a key to change it.": "Работает нажатая последней. Щёлкните клавишу, чтобы заменить.",
   "Devices": "Устройства",
   "Press a key to see which device sends it.": "Нажмите клавишу: её устройство подсветится.",
-  "These settings also work in any browser on this PC:": "Эти настройки открываются и в любом браузере на этом компьютере:",
   "snaptap stopped": "snaptap остановлен",
   "Keyboards work normally. To start it again:": "Клавиатуры работают как обычно. Чтобы запустить снова:",
   "Stop snaptap?": "Остановить snaptap?",
