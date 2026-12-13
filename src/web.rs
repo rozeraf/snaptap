@@ -1,5 +1,5 @@
 use std::io::{self, Cursor, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -287,14 +287,18 @@ fn serve(server: &Server, shared: &Arc<Shared>) {
                 // A thread each: a client that stalls while sending must not block the others.
                 let _ = thread::Builder::new().spawn(move || answer(req, &shared, &*hosts));
             }
-            Ok(None) if probe.is_none() => probe = send_probe(port).ok(),
+            Ok(None) if probe.is_none() => match send_probe(port) {
+                Ok(s) => probe = Some(s),
+                Err(_) => return,
+            },
             Ok(None) | Err(_) => return,
         }
     }
 }
 
 fn send_probe(port: u16) -> io::Result<TcpStream> {
-    let mut s = TcpStream::connect(("127.0.0.1", port))?;
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2))?;
     write!(
         s,
         "GET /icon.svg HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n"
