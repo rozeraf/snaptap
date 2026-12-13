@@ -63,6 +63,12 @@ pub fn main() -> ExitCode {
         Some("install") => Options::parse(&args[1..]).and_then(|o| install(&o)),
         Some("uninstall") => uninstall(&args[1..]),
         Some("open") => open(),
+        // Not in the usage: set_autostart() starts it with admin rights.
+        Some("autostart") => match &args[1..] {
+            [state, user] if state == "on" => change_autostart(true, user),
+            [state, user] if state == "off" => change_autostart(false, user),
+            _ => Err(USAGE.to_owned()),
+        },
         Some("-h" | "--help") => {
             println!("{USAGE}");
             Ok(())
@@ -426,12 +432,26 @@ pub fn autostart() -> Option<bool> {
     is_installed().then(|| task_autostart().unwrap_or(false))
 }
 
-/// Switches the task's logon trigger. The task itself stays enabled: the shortcut runs it.
+/// Switches autostart, asking for admin rights if this user has none.
 pub fn set_autostart(on: bool) -> Result<(), String> {
+    let user = current_user();
+    if is_admin() {
+        return change_autostart(on, &user);
+    }
+    let state = if on { "on" } else { "off" };
+    match run_elevated(&format!("autostart {state} \"{user}\""))? {
+        Some(0) => Ok(()),
+        Some(_) => Err("the change failed".to_owned()),
+        None => Err("admin rights are needed".to_owned()),
+    }
+}
+
+/// Switches the task's logon trigger. The task itself stays enabled: the shortcut runs it.
+fn change_autostart(on: bool, user: &str) -> Result<(), String> {
     if !is_installed() {
         return Err("snaptap is not installed".to_owned());
     }
-    create_task(&current_exe()?, &current_user(), on)
+    create_task(&current_exe()?, user, on)
 }
 
 /// Starts the uninstaller as a separate process, which stops this one.
