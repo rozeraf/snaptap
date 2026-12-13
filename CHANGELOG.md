@@ -3,7 +3,7 @@
 Versions 1.x were an earlier C++ program. snaptap has since been rewritten in Rust and counts from 0.2.0;
 the old versions are on the [releases page](https://github.com/rozeraf/snaptap/releases).
 
-## 0.2.0 - 2026-12-12
+## 0.2.0 - 2026-12-13
 
 ### Added
 
@@ -50,3 +50,6 @@ the old versions are on the [releases page](https://github.com/rozeraf/snaptap/r
 - **windows:** the UI window no longer flashes at its default place
 - **linux:** the app window closes after uninstalling
 - **ui:** picking keys for a pair no longer moves the keyboard
+- **security:** protect key presses and the parts that run as admin
+- **security:** keep the port while the web server restarts
+- restart the web server even when its queue is full
