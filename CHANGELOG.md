@@ -1,7 +1,14 @@
 # Changelog
 
-Versions 1.x were an earlier C++ program. snaptap has since been rewritten in Rust and counts from 0.2.0;
+Versions 1.x were an earlier C++ program. snaptap has since been rewritten in Rust, released as 0.2.0 and then from 2.0.0 on;
 the old versions are on the [releases page](https://github.com/rozeraf/snaptap/releases).
+
+## 2.0.0 - 2026-12-13
+
+### Fixed
+
+- **windows:** switching autostart works without admin rights
+- **linux:** keys no longer stick after lost events
 
 ## 0.2.0 - 2026-12-13
 
@@ -53,3 +60,4 @@ the old versions are on the [releases page](https://github.com/rozeraf/snaptap/r
 - **security:** protect key presses and the parts that run as admin
 - **security:** keep the port while the web server restarts
 - restart the web server even when its queue is full
+
