@@ -1,0 +1,49 @@
+# Checks every push to main, and each release before it is built.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  WINDOWS: x86_64-pc-windows-gnu
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target "$WINDOWS"
+          rustup default stable
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets --target "$WINDOWS" -- -D warnings
+      - run: cargo test --locked
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --target "$WINDOWS"
+          rustup default stable
+      - run: cargo test --locked --target "$WINDOWS"
+      - run: cargo build --release --locked --target "$WINDOWS"
+      - name: Try snaptap.exe
+        run: python tests/windows_e2e.py "target/$WINDOWS/release/snaptap.exe"

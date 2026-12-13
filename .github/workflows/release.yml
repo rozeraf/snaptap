@@ -11,7 +11,11 @@ permissions:
   contents: read
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   build:
+    needs: ci
     runs-on: ubuntu-24.04
     env:
       LINUX: x86_64-unknown-linux-musl # static: runs on any distribution
@@ -32,7 +36,6 @@ jobs:
           rustup toolchain install stable --profile minimal --target "$LINUX" --target "$WINDOWS"
           rustup default stable
 
-      - run: cargo test --locked
       - run: cargo build --release --locked --target "$LINUX"
       - run: cargo build --release --locked --target "$WINDOWS"
 
