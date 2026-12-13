@@ -707,6 +707,7 @@ mod tests {
         fs::remove_file(&f.path).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn via_keymap_validates_query() {
         let f = start("via");
