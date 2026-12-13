@@ -1,8 +1,9 @@
-use std::io::{Cursor, Read, Write};
+use std::io::{self, Cursor, Read, Write};
+use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -30,9 +31,61 @@ const MANIFEST: &str = r##"{
 }"##;
 /// SSE comment interval; also how soon a closed page frees its thread.
 const LIVE_PING: Duration = Duration::from_secs(15);
+/// How long a page may take to open: the browser may have to start first.
+const CODE_LIFE: Duration = Duration::from_secs(300);
+const MAX_CODES: usize = 16;
 
 pub fn url() -> String {
     format!("http://{ADDR}/")
+}
+
+/// A request to the running snaptap. HTTP/1.0, so the answer comes in one piece and ends
+/// with the connection.
+pub fn call(method: &str, path: &str, token: &str) -> io::Result<Value> {
+    let mut s = TcpStream::connect(ADDR)?;
+    s.set_read_timeout(Some(Duration::from_secs(2)))?;
+    write!(
+        s,
+        "{method} {path} HTTP/1.0\r\nHost: {ADDR}\r\nX-Token: {token}\r\nContent-Length: 0\r\n\r\n"
+    )?;
+    let mut answer = String::new();
+    s.read_to_string(&mut answer)?;
+    let (_, body) = answer
+        .split_once("\r\n\r\n")
+        .ok_or_else(|| io::Error::other("not an HTTP answer"))?;
+    serde_json::from_str(body).map_err(io::Error::other)
+}
+
+/// The UI's address with a code that lets one page in. Not the token itself: other users
+/// can see the browser's command line. Without access the page explains what to do.
+pub fn login_url(token: impl Fn() -> io::Result<String>) -> String {
+    let new_code = || {
+        let answer = call("POST", "/api/code", &token()?)?;
+        let code = answer["code"].as_str().map(str::to_owned);
+        code.ok_or_else(|| io::Error::other("the token was not accepted"))
+    };
+    let mut tries = 0;
+    loop {
+        match new_code() {
+            Ok(code) => return format!("{}#{code}", url()),
+            // Just started: the port is open a moment before the token is there.
+            Err(_) if tries < 20 => thread::sleep(Duration::from_millis(100)),
+            Err(e) => {
+                eprintln!("No access to the settings: {e}");
+                return url();
+            }
+        }
+        tries += 1;
+    }
+}
+
+fn random_hex() -> io::Result<String> {
+    let mut buf = [0u8; 16];
+    #[cfg(not(windows))]
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut buf)?;
+    #[cfg(windows)]
+    crate::windows::random(&mut buf)?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// One physical device (all its event nodes share vendor:product).
@@ -76,11 +129,18 @@ pub struct Shared {
     /// The config file. Held while saving: the state lock must stay free then, as
     /// the input loop takes it.
     config_path: Mutex<PathBuf>,
+    /// Needed for every request to the API: it shows what is typed, and we run as root or
+    /// admin. New at each start, so a page posing as ours while we are stopped gets nothing.
+    pub token: String,
+    /// One-time codes that pages exchange for the token.
+    codes: Mutex<Vec<(String, Instant)>>,
 }
 
 impl Shared {
-    pub fn new(config: Config, config_path: PathBuf) -> Self {
-        Self {
+    pub fn new(config: Config, config_path: PathBuf) -> io::Result<Self> {
+        Ok(Self {
+            token: random_hex()?,
+            codes: Mutex::new(Vec::new()),
             state: Mutex::new(State {
                 quit: false,
                 config,
@@ -94,7 +154,24 @@ impl Shared {
             }),
             live_changed: Condvar::new(),
             config_path: Mutex::new(config_path),
+        })
+    }
+
+    fn new_code(&self) -> io::Result<String> {
+        let code = random_hex()?;
+        let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
+        if codes.len() == MAX_CODES {
+            codes.remove(0);
         }
+        codes.push((code.clone(), Instant::now()));
+        Ok(code)
+    }
+
+    fn use_code(&self, code: &str) -> bool {
+        let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
+        codes.retain(|(_, since)| since.elapsed() < CODE_LIFE);
+        let found = codes.iter().position(|(c, _)| c == code);
+        found.map(|i| codes.remove(i)).is_some()
     }
 
     /// Changes the config and saves it. Nothing changes if saving fails.
@@ -161,8 +238,22 @@ fn live_json(held: &[u16], output: &[u16], source: Option<(&str, u16)>) -> Strin
 /// Returns false if the port could not be opened.
 pub fn spawn(shared: Arc<Shared>) -> bool {
     match Server::http(ADDR) {
-        Ok(server) => {
-            thread::spawn(move || serve(&server, &shared));
+        Ok(mut server) => {
+            thread::spawn(move || {
+                loop {
+                    serve(&server, &shared);
+                    // tiny_http gives up when it can't accept a connection, for example
+                    // with too many open.
+                    eprintln!("Web UI stopped listening, starting it again.");
+                    drop(server);
+                    server = loop {
+                        thread::sleep(Duration::from_secs(1));
+                        if let Ok(s) = Server::http(ADDR) {
+                            break s;
+                        }
+                    };
+                }
+            });
             true
         }
         Err(e) => {
@@ -182,22 +273,25 @@ enum Outcome {
 
 fn serve(server: &Server, shared: &Arc<Shared>) {
     let port = server.server_addr().to_ip().map_or(0, |a| a.port());
-    let hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
-    for mut req in server.incoming_requests() {
-        match handle(&mut req, shared, &hosts) {
-            Outcome::Respond(resp) => {
-                let _ = req.respond(resp);
-            }
-            Outcome::Kill(resp) => {
-                let _ = req.respond(resp);
-                // Set after responding so the UI gets its answer before the process exits.
-                shared.lock().quit = true;
-            }
-            Outcome::Live => {
-                let shared = Arc::clone(shared);
-                thread::spawn(move || stream_live(req, &shared));
-            }
+    let hosts = Arc::new([format!("127.0.0.1:{port}"), format!("localhost:{port}")]);
+    for req in server.incoming_requests() {
+        let (shared, hosts) = (Arc::clone(shared), Arc::clone(&hosts));
+        // A thread each: a client that stalls while sending must not block the others.
+        let _ = thread::Builder::new().spawn(move || answer(req, &shared, &*hosts));
+    }
+}
+
+fn answer(mut req: Request, shared: &Shared, hosts: &[String]) {
+    match handle(&mut req, shared, hosts) {
+        Outcome::Respond(resp) => {
+            let _ = req.respond(resp);
         }
+        Outcome::Kill(resp) => {
+            let _ = req.respond(resp);
+            // Set after responding so the UI gets its answer before the process exits.
+            shared.lock().quit = true;
+        }
+        Outcome::Live => stream_live(req, shared),
     }
 }
 
@@ -276,6 +370,16 @@ fn handle(req: &mut Request, shared: &Shared, hosts: &[String]) -> Outcome {
 
     let full = req.url().to_owned();
     let (url, query) = full.split_once('?').unwrap_or((&full, ""));
+    if url.starts_with("/api/") && url != "/api/login" {
+        // EventSource can't send headers.
+        let token = match url {
+            "/api/live" => query.strip_prefix("token=").map(str::to_owned),
+            _ => header(req, "X-Token"),
+        };
+        if token.as_deref() != Some(&shared.token) {
+            return Outcome::Respond(error(401, "open snaptap from its tray icon or the menu"));
+        }
+    }
     Outcome::Respond(match (method, url) {
         (Method::Get, "/") => {
             let mut r = respond(200, "text/html; charset=utf-8", INDEX);
@@ -288,6 +392,17 @@ fn handle(req: &mut Request, shared: &Shared, hosts: &[String]) -> Outcome {
         (Method::Get, "/icon.svg") => respond(200, "image/svg+xml", ICON),
         (Method::Get, "/api/state") => json_resp(200, &state_json(&shared.lock())),
         (Method::Get, "/api/live") => return Outcome::Live,
+        (Method::Post, "/api/code") => match shared.new_code() {
+            Ok(code) => json_resp(200, &json!({ "code": code })),
+            Err(e) => error(500, &e.to_string()),
+        },
+        (Method::Post, "/api/login") => {
+            if shared.use_code(query) {
+                json_resp(200, &json!({ "token": shared.token }))
+            } else {
+                error(401, "this link was used already or is too old")
+            }
+        }
         (Method::Get, "/api/keys") => {
             let keys: Vec<Value> = keys::KEYS
                 .iter()
@@ -387,7 +502,6 @@ fn put_config(req: &mut Request, shared: &Shared) -> Resp {
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
-    use std::net::TcpStream;
     use std::{env, fs};
 
     struct Fixture {
@@ -400,7 +514,7 @@ mod tests {
         let server = Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         let path = env::temp_dir().join(format!("snaptap-web-{}-{name}.json", std::process::id()));
-        let shared = Arc::new(Shared::new(Config::default(), path.clone()));
+        let shared = Arc::new(Shared::new(Config::default(), path.clone()).unwrap());
         let s = shared.clone();
         thread::spawn(move || serve(&server, &s));
         Fixture { port, shared, path }
@@ -418,7 +532,8 @@ mod tests {
         let host = host.map_or_else(|| format!("127.0.0.1:{}", f.port), str::to_owned);
         write!(
             s,
-            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\n{extra}\r\n{body}",
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nX-Token: {}\r\nConnection: close\r\nContent-Length: {}\r\n{extra}\r\n{body}",
+            f.shared.token,
             body.len()
         )
         .unwrap();
@@ -478,6 +593,58 @@ mod tests {
         assert_eq!(request(&f, "POST", "/api/disable", None, &ours, "").0, 200);
         assert!(!f.shared.lock().config.enabled);
         fs::remove_file(&f.path).unwrap();
+    }
+
+    #[test]
+    fn api_needs_the_token() {
+        let f = start("token");
+        let raw = |req: &str| {
+            let mut s = TcpStream::connect(("127.0.0.1", f.port)).unwrap();
+            write!(
+                s,
+                "{req} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nContent-Length: 0\r\n\r\n",
+                f.port
+            )
+            .unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).unwrap();
+            out
+        };
+        for req in [
+            "GET /api/state",
+            "GET /api/live",
+            "GET /api/live?token=",
+            "GET /api/live?token=0",
+            "POST /api/code",
+            "POST /api/disable",
+            "POST /api/kill",
+            "POST /api/uninstall",
+            "POST /api/login",
+            "POST /api/login?0",
+        ] {
+            assert_eq!(&raw(req)[9..12], "401", "{req}");
+        }
+        assert!(raw("GET /").contains("<title>"));
+
+        let (_, body) = request(&f, "POST", "/api/code", None, "", "");
+        let code = serde_json::from_str::<Value>(&body).unwrap()["code"].clone();
+        let login = format!("POST /api/login?{}", code.as_str().unwrap());
+        assert!(raw(&login).contains(&f.shared.token));
+        assert_eq!(&raw(&login)[9..12], "401", "a code works once");
+    }
+
+    #[test]
+    fn stalled_client_does_not_block_others() {
+        let f = start("stall");
+        let mut s = TcpStream::connect(("127.0.0.1", f.port)).unwrap();
+        write!(
+            s,
+            "PUT /api/config HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Token: {}\r\nContent-Length: 5000\r\n\r\n{{",
+            f.port, f.shared.token
+        )
+        .unwrap();
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(request(&f, "GET", "/api/state", None, "", "").0, 200);
     }
 
     #[test]
@@ -571,7 +738,14 @@ mod tests {
     #[test]
     fn live_streams_pressed_keys() {
         let f = start("live");
-        let mut r = BufReader::new(send(&f, "GET", "/api/live", None, "", ""));
+        let mut r = BufReader::new(send(
+            &f,
+            "GET",
+            &format!("/api/live?token={}", f.shared.token),
+            None,
+            "",
+            "",
+        ));
         let mut next_data = || loop {
             let mut line = String::new();
             assert!(r.read_line(&mut line).unwrap() > 0, "stream closed");

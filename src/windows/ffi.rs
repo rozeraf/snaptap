@@ -1,6 +1,7 @@
 //! The few Win32 declarations snaptap needs, written by hand (x86_64).
 
-use std::ffi::c_void;
+use std::ffi::{CStr, c_void};
+use std::{io, mem};
 
 pub type Handle = isize;
 
@@ -124,6 +125,89 @@ pub struct RawInputKbd {
     pub header: RawInputHeader,
     pub kbd: RawKeyboard,
 }
+
+/// GUID
+#[repr(C)]
+pub struct Guid(pub u32, pub u16, pub u16, pub [u8; 8]);
+
+pub const FOLDER_PROGRAM_FILES: Guid = Guid(
+    0x905E_63B6,
+    0xC1BF,
+    0x494E,
+    [0xB2, 0x9C, 0x65, 0xB7, 0x32, 0xD3, 0xD2, 0x1A],
+);
+pub const FOLDER_PROGRAM_DATA: Guid = Guid(
+    0x62AB_5D82,
+    0xFDC1,
+    0x4DC3,
+    [0xA9, 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, 0x97],
+);
+pub const FOLDER_LOCAL_APP_DATA: Guid = Guid(
+    0xF1B3_2785,
+    0x6FBA,
+    0x4FCF,
+    [0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91],
+);
+pub const FOLDER_COMMON_PROGRAMS: Guid = Guid(
+    0x0139_D44E,
+    0x6AFE,
+    0x49F2,
+    [0x86, 0x90, 0x3D, 0xAF, 0xCA, 0xE6, 0xFF, 0xB8],
+);
+pub const FOLDER_PUBLIC_DESKTOP: Guid = Guid(
+    0xC4AA_340D,
+    0xF20F,
+    0x4863,
+    [0xAF, 0xEF, 0xF8, 0x7E, 0xF2, 0xE6, 0xBA, 0x25],
+);
+pub const CLSID_SHELL_LINK: Guid = Guid(0x0002_1401, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
+pub const IID_SHELL_LINK: Guid = Guid(0x0002_14F9, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
+pub const IID_PERSIST_FILE: Guid = Guid(0x0000_010B, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
+pub const CLSCTX_INPROC_SERVER: u32 = 1;
+
+type ComUnused = *const c_void;
+type ComRelease = unsafe extern "system" fn(*mut c_void) -> u32;
+type ComSetText = unsafe extern "system" fn(*mut c_void, *const u16) -> i32;
+
+/// IShellLinkW's functions, in order.
+#[repr(C)]
+pub struct ShellLinkVtbl {
+    pub query_interface:
+        unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32,
+    pub add_ref: ComUnused,
+    pub release: ComRelease,
+    pub get_path_and_id_lists: [ComUnused; 3],
+    pub get_description: ComUnused,
+    pub set_description: ComSetText,
+    pub working_directory: [ComUnused; 2],
+    pub get_arguments: ComUnused,
+    pub set_arguments: ComSetText,
+    pub hotkey_show_icon: [ComUnused; 6],
+    pub set_relative_path_and_resolve: [ComUnused; 2],
+    pub set_path: ComSetText,
+}
+const _: () = assert!(size_of::<ShellLinkVtbl>() == 21 * 8);
+
+/// IPersistFile's functions, as far as needed.
+#[repr(C)]
+pub struct PersistFileVtbl {
+    pub query_interface_and_add_ref: [ComUnused; 2],
+    pub release: ComRelease,
+    pub get_class_is_dirty_load: [ComUnused; 3],
+    pub save: unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32,
+}
+
+/// SECURITY_ATTRIBUTES
+#[repr(C)]
+pub struct SecurityAttributes {
+    pub len: u32,
+    pub descriptor: *mut c_void,
+    pub inherit: i32,
+}
+
+pub const SE_FILE_OBJECT: u32 = 1;
+pub const OWNER_AND_DACL: u32 = 1 | 4;
+pub const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
 
 pub const WH_KEYBOARD_LL: i32 = 13;
 pub const HC_ACTION: i32 = 0;
@@ -260,6 +344,13 @@ unsafe extern "system" {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    pub fn LoadLibraryExW(name: *const u16, file: Handle, flags: u32) -> Handle;
+    pub fn GetProcAddress(module: Handle, name: *const std::ffi::c_char) -> *mut c_void;
+    pub fn SetDefaultDllDirectories(flags: u32) -> i32;
+    pub fn GetSystemDirectoryW(buf: *mut u16, len: u32) -> u32;
+    pub fn GetSystemWindowsDirectoryW(buf: *mut u16, len: u32) -> u32;
+    pub fn CreateDirectoryW(path: *const u16, security: *const SecurityAttributes) -> i32;
+    pub fn LocalFree(p: *mut c_void) -> *mut c_void;
     pub fn GetModuleHandleW(name: *const u16) -> Handle;
     pub fn GetCurrentThreadId() -> u32;
     pub fn GetUserDefaultUILanguage() -> u16;
@@ -325,8 +416,6 @@ pub const WS_CHILD_VISIBLE: u32 = 0x5000_0000;
 pub const WS_TABSTOP: u32 = 0x1_0000;
 /// WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 pub const WS_FIXED_WINDOW: u32 = 0xCA_0000;
-pub const WS_EX_CLIENTEDGE: u32 = 0x200;
-pub const ES_AUTOHSCROLL: u32 = 0x80;
 pub const BS_DEFPUSHBUTTON: u32 = 0x1;
 pub const BS_AUTOCHECKBOX: u32 = 0x3;
 pub const SS_ICON: u32 = 0x3;
@@ -339,9 +428,6 @@ pub const SM_CYSCREEN: i32 = 1;
 pub const WHITE_BRUSH: i32 = 0;
 pub const IDC_ARROW: usize = 32512;
 pub const COINIT_APARTMENTTHREADED: u32 = 2;
-/// BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
-pub const BIF_FOLDERS: u32 = 0x41;
-
 /// RECT
 #[repr(C)]
 pub struct Rect {
@@ -349,19 +435,6 @@ pub struct Rect {
     pub top: i32,
     pub right: i32,
     pub bottom: i32,
-}
-
-/// BROWSEINFOW
-#[repr(C)]
-pub struct BrowseInfo {
-    pub owner: Handle,
-    pub root: *const c_void,
-    pub display_name: *mut u16,
-    pub title: *const u16,
-    pub flags: u32,
-    pub callback: *const c_void,
-    pub lparam: isize,
-    pub image: i32,
 }
 
 pub const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
@@ -392,7 +465,6 @@ unsafe extern "system" {
     pub fn GetDlgItem(hwnd: Handle, id: i32) -> Handle;
     pub fn SendMessageW(hwnd: Handle, msg: u32, wparam: usize, lparam: isize) -> isize;
     pub fn SetWindowTextW(hwnd: Handle, text: *const u16) -> i32;
-    pub fn GetWindowTextW(hwnd: Handle, buf: *mut u16, len: i32) -> i32;
     pub fn EnableWindow(hwnd: Handle, enable: i32) -> i32;
     pub fn ShowWindow(hwnd: Handle, cmd: i32) -> i32;
     pub fn DestroyWindow(hwnd: Handle) -> i32;
@@ -477,13 +549,24 @@ unsafe extern "system" {
 
 #[link(name = "shell32")]
 unsafe extern "system" {
-    pub fn SHBrowseForFolderW(info: *const BrowseInfo) -> *mut c_void;
-    pub fn SHGetPathFromIDListW(list: *const c_void, path: *mut u16) -> i32;
+    pub fn SHGetKnownFolderPath(
+        id: *const Guid,
+        flags: u32,
+        token: Handle,
+        path: *mut *mut u16,
+    ) -> i32;
 }
 
 #[link(name = "ole32")]
 unsafe extern "system" {
     pub fn CoInitializeEx(reserved: *const c_void, mode: u32) -> i32;
+    pub fn CoCreateInstance(
+        class: *const Guid,
+        outer: *const c_void,
+        context: u32,
+        interface: *const Guid,
+        object: *mut *mut c_void,
+    ) -> i32;
     pub fn CoTaskMemFree(p: *mut c_void);
 }
 
@@ -529,6 +612,41 @@ unsafe extern "system" {
         data: *const u8,
         len: u32,
     ) -> u32;
+    /// RtlGenRandom
+    pub fn SystemFunction036(buf: *mut u8, len: u32) -> u8;
+    pub fn LookupAccountNameW(
+        system: *const u16,
+        name: *const u16,
+        sid: *mut c_void,
+        sid_len: *mut u32,
+        domain: *mut u16,
+        domain_len: *mut u32,
+        kind: *mut u32,
+    ) -> i32;
+    pub fn ConvertSidToStringSidW(sid: *const c_void, text: *mut *mut u16) -> i32;
+    pub fn GetNamedSecurityInfoW(
+        name: *const u16,
+        kind: u32,
+        info: u32,
+        owner: *mut c_void,
+        group: *mut c_void,
+        dacl: *mut c_void,
+        sacl: *mut c_void,
+        descriptor: *mut *mut c_void,
+    ) -> u32;
+    pub fn ConvertSecurityDescriptorToStringSecurityDescriptorW(
+        descriptor: *const c_void,
+        revision: u32,
+        info: u32,
+        text: *mut *mut u16,
+        len: *mut u32,
+    ) -> i32;
+    pub fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        text: *const u16,
+        revision: u32,
+        descriptor: *mut *mut c_void,
+        len: *mut u32,
+    ) -> i32;
     pub fn RegCloseKey(key: Handle) -> u32;
     pub fn RegGetValueW(
         key: Handle,
@@ -542,14 +660,69 @@ unsafe extern "system" {
     pub fn RegDeleteKeyExW(key: Handle, subkey: *const u16, access: u32, reserved: u32) -> u32;
 }
 
-#[link(name = "hid")]
-unsafe extern "system" {
-    pub fn HidD_GetProductString(h: Handle, buf: *mut c_void, len: u32) -> u8;
+/// Not linked: Windows would look for these DLLs next to our exe first, and that may be
+/// Downloads, where anything can lie.
+fn system_function(dll: &str, name: &CStr) -> io::Result<*mut c_void> {
+    // SAFETY: both names are NUL-terminated.
+    let f = unsafe {
+        let module = LoadLibraryExW(wide(dll).as_ptr(), 0, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        GetProcAddress(module, name.as_ptr())
+    };
+    if f.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(f)
 }
 
-#[link(name = "wtsapi32")]
-unsafe extern "system" {
-    pub fn WTSRegisterSessionNotification(hwnd: Handle, flags: u32) -> i32;
+pub fn hid_product_string(h: Handle, buf: &mut [u16]) -> io::Result<()> {
+    type F = unsafe extern "system" fn(Handle, *mut c_void, u32) -> u8;
+    let f = system_function("hid.dll", c"HidD_GetProductString")?;
+    // SAFETY: the function has this signature; buf has the given size in bytes.
+    let ok = unsafe {
+        mem::transmute::<*mut c_void, F>(f)(h, buf.as_mut_ptr().cast(), size_of_val(buf) as u32)
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub fn watch_session(hwnd: Handle) -> io::Result<()> {
+    type F = unsafe extern "system" fn(Handle, u32) -> i32;
+    let f = system_function("wtsapi32.dll", c"WTSRegisterSessionNotification")?;
+    // SAFETY: the function has this signature.
+    if unsafe { mem::transmute::<*mut c_void, F>(f)(hwnd, NOTIFY_FOR_THIS_SESSION) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// std's env::home_dir() would import it from userenv.dll, see system_function. We never
+/// call that, so this stands in for it.
+#[unsafe(no_mangle)]
+extern "system" fn GetUserProfileDirectoryW(_: Handle, _: *mut u16, _: *mut u32) -> i32 {
+    0
+}
+
+pub fn random(buf: &mut [u8]) -> io::Result<()> {
+    // SAFETY: buf has the given length.
+    if unsafe { SystemFunction036(buf.as_mut_ptr(), buf.len() as u32) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// # Safety
+/// `p` must point to a NUL-terminated string.
+pub unsafe fn from_ptr(p: *const u16) -> String {
+    let mut len = 0;
+    // SAFETY: the string ends with a NUL.
+    unsafe {
+        while *p.add(len) != 0 {
+            len += 1;
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
+    }
 }
 
 pub fn wide(s: &str) -> Vec<u16> {

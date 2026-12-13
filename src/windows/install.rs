@@ -11,14 +11,14 @@ use std::net::TcpStream;
 use std::os::windows::io::IntoRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, io, mem, ptr, thread};
 
 use super::ffi::*;
 use super::window::{self, Opening};
-use super::{hook, setup};
+use super::{data, hook, setup};
 use crate::config::{self, Config};
 use crate::lang::Lang;
 use crate::web;
@@ -27,7 +27,7 @@ const USAGE: &str = "usage: snaptap [install | uninstall | open | run]
 
   (no command)  installed: open the web UI; otherwise show the installer
   install       install or update snaptap (asks for admin rights)
-                --dir PATH, --[no-]autostart, --[no-]desktop (desktop shortcut)
+                --[no-]autostart, --[no-]desktop (desktop shortcut)
   uninstall     stop and remove snaptap, keep the settings
                 --delete-config to delete them too
   open          start snaptap if needed and open the web UI
@@ -42,6 +42,8 @@ const LOG_MAX: u64 = 1 << 20;
 static CONSOLE: AtomicBool = AtomicBool::new(false);
 
 pub fn main() -> ExitCode {
+    // SAFETY: plain call. Later DLLs come from System32, not from next to our exe.
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
     // SAFETY: plain call; fails when not started from a terminal.
     CONSOLE.store(
         unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0,
@@ -81,13 +83,19 @@ fn console() -> bool {
 }
 
 fn daemon(interactive: bool) -> ExitCode {
+    if is_admin()
+        && let Err(e) = data::protect(&current_user(), false)
+    {
+        report(&e, true);
+        return ExitCode::FAILURE;
+    }
     if !console() {
         log_to_file();
     }
     hook::run(interactive)
 }
 
-/// Sends stdout and stderr to %ProgramData%\snaptap\snaptap.log.
+/// Sends stdout and stderr to snaptap.log next to the config.
 fn log_to_file() {
     let path = config::path().with_file_name("snaptap.log");
     if let Some(dir) = path.parent() {
@@ -130,7 +138,6 @@ pub fn report(msg: &str, error: bool) {
 
 /// What the installer window and the command line can choose.
 pub struct Options {
-    pub dir: PathBuf,
     pub autostart: bool,
     pub desktop: bool,
     /// Set by the non-elevated parent: the account to run snaptap for.
@@ -141,7 +148,6 @@ impl Options {
     /// The existing installation's choices, or the defaults.
     fn current() -> Self {
         Self {
-            dir: install_dir(),
             autostart: !is_present() || task_autostart().unwrap_or(true),
             desktop: desktop_shortcut().is_file(),
             user: None,
@@ -154,14 +160,6 @@ impl Options {
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or(format!("{arg} needs a value"));
             match arg.as_str() {
-                "--dir" => {
-                    let dir = value()?;
-                    o.dir = super::install_path(dir)
-                        .ok_or(format!(
-                            "Cannot install to {dir}: not a folder on a local drive"
-                        ))?
-                        .into();
-                }
                 "--user" => o.user = Some(value()?.clone()),
                 "--autostart" => o.autostart = true,
                 "--no-autostart" => o.autostart = false,
@@ -176,23 +174,18 @@ impl Options {
     fn to_params(&self) -> String {
         let no = |on| if on { "" } else { "no-" };
         format!(
-            "install --user \"{}\" --dir \"{}\" --{}autostart --{}desktop",
+            "install --user \"{}\" --{}autostart --{}desktop",
             current_user(),
-            self.dir.display(),
             no(self.autostart),
             no(self.desktop)
         )
     }
 }
 
-fn program_files() -> PathBuf {
-    env::var_os("ProgramFiles").map_or_else(|| r"C:\Program Files".into(), PathBuf::from)
-}
-
 /// Where snaptap is installed, or would be by default.
 fn install_dir() -> PathBuf {
     reg_read(HKEY_LOCAL_MACHINE, UNINSTALL_KEY, Some("InstallLocation"))
-        .map_or_else(|| program_files().join("snaptap"), PathBuf::from)
+        .map_or_else(|| data::program_files().join("snaptap"), PathBuf::from)
 }
 
 fn installed_exe() -> PathBuf {
@@ -233,8 +226,9 @@ fn wait_for(want_open: bool, timeout: Duration) -> bool {
 }
 
 /// Runs a console program without flashing a window.
-fn run_hidden(program: &str, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = Command::new(program)
+fn schtasks(args: &[&str]) -> Result<Vec<u8>, String> {
+    let program = "schtasks.exe";
+    let out = Command::new(data::system_program(program))
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -311,10 +305,10 @@ fn app_browser() -> Option<PathBuf> {
 /// As admin it goes through Explorer, which can't pass --app but drops the admin rights.
 /// Takes until the window is there.
 pub fn open_ui() {
-    let url = web::url();
-    println!("Web UI: {url}");
+    println!("Web UI: {}", web::url());
+    let url = web::login_url(data::token);
     if is_admin() {
-        let _ = Command::new("explorer.exe").arg(&url).spawn();
+        let _ = Command::new(data::explorer()).arg(&url).spawn();
         return;
     }
     if Config::load(&config::path()).app_window
@@ -351,7 +345,7 @@ pub fn open_ui() {
 pub fn open_ui_as_user() {
     if is_admin() && is_installed() {
         // The installed exe without arguments opens the UI.
-        let _ = Command::new("explorer.exe").arg(installed_exe()).spawn();
+        let _ = Command::new(data::explorer()).arg(installed_exe()).spawn();
     } else {
         thread::spawn(open_ui);
     }
@@ -359,7 +353,7 @@ pub fn open_ui_as_user() {
 
 fn open() -> Result<(), String> {
     // The task starts it with the right privileges and without a UAC prompt.
-    if !port_open() && run_hidden("schtasks", &["/Run", "/TN", TASK]).is_ok() {
+    if !port_open() && schtasks(&["/Run", "/TN", TASK]).is_ok() {
         wait_for(true, Duration::from_secs(10));
     }
     open_ui();
@@ -409,22 +403,18 @@ fn current_user() -> String {
 /// Ends a running snaptap so its exe can be replaced or removed. Asked nicely first:
 /// ending the task would leave its tray icon behind.
 fn stop_running() {
-    if let Ok(mut s) = TcpStream::connect(web::ADDR) {
-        let _ = write!(
-            s,
-            "POST /api/kill HTTP/1.1\r\nHost: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            web::ADDR
-        );
+    for token in data::tokens() {
+        let _ = web::call("POST", "/api/kill", &token);
     }
     if !wait_for(false, Duration::from_secs(5)) {
-        let _ = run_hidden("schtasks", &["/End", "/TN", TASK]);
+        let _ = schtasks(&["/End", "/TN", TASK]);
         wait_for(false, Duration::from_secs(5));
     }
 }
 
 /// The task's logon trigger; None when there is no task.
 fn task_autostart() -> Option<bool> {
-    let xml = run_hidden("schtasks", &["/Query", "/TN", TASK, "/XML"]).ok()?;
+    let xml = schtasks(&["/Query", "/TN", TASK, "/XML"]).ok()?;
     // ASCII is enough here; dropping NULs copes with UTF-16 output.
     let xml: Vec<u8> = xml.into_iter().filter(|&b| b != 0).collect();
     Some(super::starts_at_logon(&String::from_utf8_lossy(&xml)))
@@ -437,13 +427,23 @@ pub fn autostart() -> Option<bool> {
 
 /// Switches the task's logon trigger. The task itself stays enabled: the shortcut runs it.
 pub fn set_autostart(on: bool) -> Result<(), String> {
+    if !is_installed() {
+        return Err("snaptap is not installed".to_owned());
+    }
     create_task(&current_exe()?, &current_user(), on)
 }
 
 /// Starts the uninstaller as a separate process, which stops this one.
 pub fn spawn_uninstall(delete_config: bool) -> Result<(), String> {
+    if !is_installed() {
+        return Err("snaptap is not installed".to_owned());
+    }
     Command::new(current_exe()?)
         .args(["uninstall", config_flag(delete_config)])
+        // Not our log file, which it may have to delete.
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()
         .map(drop)
         .map_err(|e| format!("Cannot start the uninstaller: {e}"))
@@ -470,9 +470,17 @@ pub fn install(o: &Options) -> Result<(), String> {
     let user = o.user.clone().unwrap_or_else(current_user);
     let src = current_exe()?;
     let old = installed_exe();
-    let exe = o.dir.join("snaptap.exe");
+    // Nowhere else: this exe is started as admin without asking, and elsewhere others may
+    // be able to replace it or a folder above it.
+    let dir = data::program_files().join("snaptap");
+    let exe = dir.join("snaptap.exe");
     stop_running();
-    create_dir(&o.dir)?;
+    data::protect(&user, true)?;
+    data::import_portable_config();
+    fs::create_dir_all(&dir).map_err(|e| {
+        let text = Lang::current().pick("Cannot create", "Не удалось создать");
+        format!("{text} {}: {e}", dir.display())
+    })?;
     if !same_path(&src, &exe) {
         copy_exe(&src, &exe)?;
     }
@@ -485,7 +493,7 @@ pub fn install(o: &Options) -> Result<(), String> {
     {
         let _ = fs::remove_dir(dir);
     }
-    run_hidden("schtasks", &["/Run", "/TN", TASK])?;
+    schtasks(&["/Run", "/TN", TASK])?;
     println!("Installed to {}", exe.display());
     // An elevated child gets the user from its parent, which opens the UI itself:
     // a browser started from here would run as admin.
@@ -494,44 +502,6 @@ pub fn install(o: &Options) -> Result<(), String> {
         open_ui();
     }
     Ok(())
-}
-
-/// Outside Program Files anyone may be able to replace files, and this exe is started as
-/// admin without asking. So there the folder gets the same permissions as in Program Files.
-fn create_dir(dir: &Path) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| {
-        let text = Lang::current().pick("Cannot create", "Не удалось создать");
-        format!("{text} {}: {e}", dir.display())
-    })?;
-    if dir.parent().is_some_and(|p| same_path(p, &program_files())) {
-        return Ok(());
-    }
-    let foreign = !same_path(dir, &install_dir())
-        && fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some());
-    if foreign {
-        return Err(format!(
-            "{} {}",
-            dir.display(),
-            Lang::current().pick(
-                "already contains other files. Choose another folder.",
-                "уже содержит другие файлы. Выберите другую папку.",
-            )
-        ));
-    }
-    let path = dir.to_string_lossy();
-    // Well-known SIDs, as group names are localized: Administrators, SYSTEM, Users.
-    let acl = [
-        "*S-1-5-32-544:(OI)(CI)F",
-        "*S-1-5-18:(OI)(CI)F",
-        "*S-1-5-32-545:(OI)(CI)RX",
-    ];
-    run_hidden("icacls", &[&path, "/setowner", "*S-1-5-32-544"])
-        .and_then(|_| {
-            let grant = ["/inheritance:r", "/grant:r", acl[0], acl[1], acl[2]];
-            run_hidden("icacls", &[&[&*path], &grant[..]].concat())
-        })
-        .map(drop)
-        .map_err(|e| format!("Cannot protect {path} from changes by other programs: {e}"))
 }
 
 fn copy_exe(src: &Path, exe: &Path) -> Result<(), String> {
@@ -543,17 +513,20 @@ fn copy_exe(src: &Path, exe: &Path) -> Result<(), String> {
     let tmp = exe.with_extension("exe.new");
     fs::copy(src, &tmp).map_err(err)?;
     // The old process may take a moment to exit and release its exe.
+    rename_patiently(&tmp, exe).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        err(e)
+    })
+}
+
+pub fn rename_patiently(from: &Path, to: &Path) -> io::Result<()> {
     let start = Instant::now();
     loop {
-        match fs::rename(&tmp, exe) {
-            Ok(()) => return Ok(()),
+        match fs::rename(from, to) {
             Err(_) if start.elapsed() < Duration::from_secs(5) => {
                 thread::sleep(Duration::from_millis(200))
             }
-            Err(e) => {
-                let _ = fs::remove_file(&tmp);
-                return Err(err(e));
-            }
+            result => return result,
         }
     }
 }
@@ -606,54 +579,80 @@ fn create_task(exe: &Path, user: &str, autostart: bool) -> Result<(), String> {
     File::create(&path)
         .and_then(|mut f| f.write_all(&bytes))
         .map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
-    let result = run_hidden(
-        "schtasks",
-        &[
-            "/Create",
-            "/TN",
-            TASK,
-            "/XML",
-            &path.to_string_lossy(),
-            "/F",
-        ],
-    );
+    let result = schtasks(&[
+        "/Create",
+        "/TN",
+        TASK,
+        "/XML",
+        &path.to_string_lossy(),
+        "/F",
+    ]);
     let _ = fs::remove_file(&path);
     result.map(drop)
 }
 
-fn shortcut_path() -> PathBuf {
-    let base = env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into());
-    Path::new(&base).join(r"Microsoft\Windows\Start Menu\Programs\snaptap.lnk")
-}
-
-fn desktop_shortcut() -> PathBuf {
-    let base = env::var_os("PUBLIC").unwrap_or_else(|| r"C:\Users\Public".into());
-    Path::new(&base).join(r"Desktop\snaptap.lnk")
-}
-
-fn ps_quote(s: &Path) -> String {
-    format!("'{}'", s.to_string_lossy().replace('\'', "''"))
-}
-
 fn create_shortcuts(exe: &Path, desktop: bool) -> Result<(), String> {
-    let mut links = vec![ps_quote(&shortcut_path())];
+    let link = |path: PathBuf| {
+        save_shortcut(exe, &path).map_err(|e| format!("Cannot create {}: {e}", path.display()))
+    };
+    link(shortcut_path())?;
     if desktop {
-        links.push(ps_quote(&desktop_shortcut()));
+        link(desktop_shortcut())?;
     } else {
         let _ = fs::remove_file(desktop_shortcut());
     }
-    let script = format!(
-        "$ErrorActionPreference = 'Stop'; $w = New-Object -ComObject WScript.Shell; \
-         foreach ($p in {}) {{ $s = $w.CreateShortcut($p); $s.TargetPath = {}; \
-         $s.Arguments = 'open'; $s.Description = 'snaptap settings'; $s.Save() }}",
-        links.join(", "),
-        ps_quote(exe)
-    );
-    run_hidden(
-        "powershell",
-        &["-NoProfile", "-NonInteractive", "-Command", &script],
-    )
-    .map(drop)
+    Ok(())
+}
+
+fn shortcut_path() -> PathBuf {
+    data::start_menu().join("snaptap.lnk")
+}
+
+fn desktop_shortcut() -> PathBuf {
+    data::public_desktop().join("snaptap.lnk")
+}
+
+fn save_shortcut(exe: &Path, path: &Path) -> Result<(), String> {
+    let ok = |rc: i32| {
+        if rc < 0 {
+            return Err(format!("error {rc:#x}"));
+        }
+        Ok(())
+    };
+    let exe = wide(&exe.to_string_lossy());
+    let path = wide(&path.to_string_lossy());
+    let (args, description) = (wide("open"), wide("snaptap settings"));
+    // SAFETY: a COM object starts with a pointer to its functions, which are those of the
+    // interface asked for; the strings outlive the calls; each object is released once.
+    unsafe {
+        CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED);
+        let mut link = ptr::null_mut();
+        ok(CoCreateInstance(
+            &CLSID_SHELL_LINK,
+            ptr::null(),
+            CLSCTX_INPROC_SERVER,
+            &IID_SHELL_LINK,
+            &mut link,
+        ))?;
+        let link_fns = &**link.cast::<*const ShellLinkVtbl>();
+        let result = (|| {
+            ok((link_fns.set_path)(link, exe.as_ptr()))?;
+            ok((link_fns.set_arguments)(link, args.as_ptr()))?;
+            ok((link_fns.set_description)(link, description.as_ptr()))?;
+            let mut file = ptr::null_mut();
+            ok((link_fns.query_interface)(
+                link,
+                &IID_PERSIST_FILE,
+                &mut file,
+            ))?;
+            let file_fns = &**file.cast::<*const PersistFileVtbl>();
+            let saved = ok((file_fns.save)(file, path.as_ptr(), 1));
+            (file_fns.release)(file);
+            saved
+        })();
+        (link_fns.release)(link);
+        result
+    }
 }
 
 fn reg_set(key: Handle, name: &str, kind: u32, data: &[u8]) -> io::Result<()> {
@@ -801,13 +800,14 @@ fn uninstall(args: &[String]) -> Result<(), String> {
     let (exe, dir, running_installed) = (installed_exe(), install_dir(), is_installed());
     stop_running();
     window::close_all();
-    let _ = run_hidden("schtasks", &["/Delete", "/TN", TASK, "/F"]);
+    let _ = schtasks(&["/Delete", "/TN", TASK, "/F"]);
     let _ = fs::remove_file(shortcut_path());
     let _ = fs::remove_file(desktop_shortcut());
     let subkey = wide(UNINSTALL_KEY);
     // SAFETY: plain call with a valid string.
     unsafe { RegDeleteKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), KEY_WOW64_64KEY, 0) };
 
+    let _ = fs::remove_file(config::path().with_file_name("token"));
     let config_deleted = if delete_config {
         delete_config_files()
     } else {
@@ -816,14 +816,16 @@ fn uninstall(args: &[String]) -> Result<(), String> {
     };
     if running_installed {
         // A running exe can't delete itself: cmd retries until this process has exited.
-        let _ = Command::new("cmd")
+        // /d: without the AutoRun commands any program can set for this user.
+        let _ = Command::new(data::system_program("cmd.exe"))
             .raw_arg(format!(
-                "/c for /l %i in (1,1,30) do @(del /f /q \"{0}\" 2>nul & \
-                 if exist \"{0}\" (ping -n 2 127.0.0.1 >nul) else (rmdir \"{1}\" & exit))",
+                "/d /c for /l %i in (1,1,30) do @(del /f /q \"{0}\" 2>nul & \
+                 if exist \"{0}\" ({2} -n 2 127.0.0.1 >nul) else (rmdir \"{1}\" & exit))",
                 exe.display(),
-                dir.display()
+                dir.display(),
+                data::system_program("ping.exe").display()
             ))
-            .current_dir(env::temp_dir())
+            .current_dir(data::system_program(""))
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     } else {

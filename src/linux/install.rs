@@ -1,9 +1,11 @@
 use std::net::TcpStream;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 use std::{env, fs, io, thread};
 
+use super::access;
 use crate::config::{self, Config};
 use crate::web;
 
@@ -26,6 +28,14 @@ ExecReload=/bin/kill -HUP $MAINPID
 # Not 'always': Kill in the web UI exits with 0 and must stay stopped.
 Restart=on-failure
 RestartSec=2
+RuntimeDirectory=snaptap
+NoNewPrivileges=yes
+ProtectSystem=yes
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
 
 [Install]
 WantedBy=multi-user.target
@@ -148,6 +158,8 @@ fn try_install() -> io::Result<()> {
         // Copy then rename: writing over a running binary fails with ETXTBSY.
         let tmp = format!("{BIN}.new");
         fs::copy(&exe, &tmp)?;
+        // The download may be writable for everyone, for example on an NTFS drive.
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))?;
         fs::rename(&tmp, BIN)?;
     }
     for (path, content) in [
@@ -189,7 +201,7 @@ fn port_open() -> bool {
 
 fn wait_for_ui() {
     for _ in 0..30 {
-        if port_open() {
+        if access::token().is_ok() {
             break;
         }
         thread::sleep(Duration::from_millis(100));
@@ -296,7 +308,7 @@ const APP_BROWSERS: &[&str] = &[
 /// The program to show the UI with and its argument: an app window, or the default
 /// browser if the user prefers it or there is no Chromium.
 fn browser() -> (&'static str, String) {
-    let url = web::url();
+    let url = web::login_url(access::token);
     let path = env::var_os("PATH").unwrap_or_default();
     let found = APP_BROWSERS
         .iter()

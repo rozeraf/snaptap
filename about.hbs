@@ -1,0 +1,14 @@
+snaptap includes the following libraries, and the Rust standard library
+(https://github.com/rust-lang/rust, MIT or Apache-2.0). The Linux binary also
+includes musl (https://musl.libc.org, MIT).
+
+{{#each licenses}}
+================================================================================
+{{{name}}}, used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} ({{{crate.repository}}}){{/if}}
+{{/each}}
+--------------------------------------------------------------------------------
+{{{text}}}
+
+{{/each}}

@@ -15,12 +15,15 @@ use crate::core::{Ev, SnapTap};
 use crate::keys;
 use crate::web::{self, DeviceInfo, Shared};
 
+mod access;
 pub mod install;
 pub mod tray;
 pub mod via;
 
 const EV_SYN: u16 = 0x00;
 const EV_KEY: u16 = 0x01;
+const EV_REL: u16 = 0x02;
+const EV_ABS: u16 = 0x03;
 const EV_REP: u16 = 0x14;
 const EV_MAX: usize = 0x1f;
 const KEY_MAX: usize = 0x2ff;
@@ -82,6 +85,7 @@ fn is_keyboard(f: &File) -> bool {
     let fd = f.as_raw_fd();
     let mut ev = [0u8; EV_MAX / 8 + 1];
     let mut key = [0u8; KEY_MAX / 8 + 1];
+    let (mut rel, mut abs) = ([0u8; 2], [0u8; 8]);
     // SAFETY: buffers are exactly the length encoded in the request.
     unsafe {
         if libc::ioctl(fd, eviocgbit(0, ev.len()), ev.as_mut_ptr()) < 0 {
@@ -93,6 +97,14 @@ fn is_keyboard(f: &File) -> bool {
         if libc::ioctl(fd, eviocgbit(EV_KEY, key.len()), key.as_mut_ptr()) < 0 {
             return false;
         }
+        // These fail if the device has no such axes.
+        libc::ioctl(fd, eviocgbit(EV_REL, rel.len()), rel.as_mut_ptr());
+        libc::ioctl(fd, eviocgbit(EV_ABS, abs.len()), abs.as_mut_ptr());
+    }
+    // It also moves the pointer (X and Y axes). Our virtual keyboard can't, so grabbing it
+    // would leave the user without a mouse or touchpad.
+    if [rel[0], abs[0]].iter().any(|axes| axes & 0b11 == 0b11) {
+        return false;
     }
     [KEY_A, KEY_D, KEY_LEFT, KEY_RIGHT]
         .iter()
@@ -616,7 +628,13 @@ pub fn run() -> ExitCode {
     }
 
     let config_path = config::path();
-    let shared = Arc::new(Shared::new(Config::load(&config_path), config_path.clone()));
+    let shared = match Shared::new(Config::load(&config_path), config_path.clone()) {
+        Ok(s) => Arc::new(s),
+        Err(e) => {
+            eprintln!("Cannot create an access token: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
 
     let Some(out) = Output::create() else {
         return ExitCode::FAILURE;
@@ -631,8 +649,12 @@ pub fn run() -> ExitCode {
     };
 
     shared.lock().autostart = install::autostart();
-    web::spawn(shared.clone());
-    println!("Web UI: {}", web::url());
+    if web::spawn(shared.clone())
+        && let Err(e) = access::serve(shared.token.clone())
+    {
+        eprintln!("Nobody can open the web UI: {e}");
+    }
+    println!("Web UI: {}, open it with: snaptap open", web::url());
 
     let mut d = Daemon {
         shared,

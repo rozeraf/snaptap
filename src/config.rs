@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::{env, fs, io};
+use std::path::Path;
+#[cfg(not(windows))]
+use std::{env, path::PathBuf};
+use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 
@@ -56,21 +58,13 @@ fn yes() -> bool {
     true
 }
 
-pub fn path() -> PathBuf {
-    env::var_os("SNAPTAP_CONFIG").map_or_else(default_path, PathBuf::from)
-}
-
 #[cfg(not(windows))]
-fn default_path() -> PathBuf {
-    PathBuf::from("/etc/snaptap/config.json")
+pub fn path() -> PathBuf {
+    env::var_os("SNAPTAP_CONFIG").map_or_else(|| "/etc/snaptap/config.json".into(), PathBuf::from)
 }
 
 #[cfg(windows)]
-fn default_path() -> PathBuf {
-    let base =
-        env::var_os("ProgramData").map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from);
-    base.join("snaptap").join("config.json")
-}
+pub use crate::windows::config_path as path;
 
 impl Default for Config {
     fn default() -> Self {
@@ -201,6 +195,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
 
     fn cfg(pairs: &[(&str, &str)]) -> Config {
         Config {

@@ -4,8 +4,7 @@
 //! own, started in each session by a systemd user unit. It talks to the daemon over HTTP
 //! like the web UI does. Without a daemon there is no icon.
 
-use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
@@ -17,7 +16,7 @@ use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::install;
+use super::{access, install};
 use crate::lang::Lang;
 use crate::web;
 
@@ -93,21 +92,8 @@ impl ksni::Tray for Tray {
     }
 }
 
-/// HTTP/1.0, so the answer comes in one piece and ends with the connection.
 fn request(method: &str, path: &str) -> io::Result<Value> {
-    let mut s = TcpStream::connect(web::ADDR)?;
-    s.set_read_timeout(Some(Duration::from_secs(2)))?;
-    write!(
-        s,
-        "{method} {path} HTTP/1.0\r\nHost: {}\r\nContent-Length: 0\r\n\r\n",
-        web::ADDR
-    )?;
-    let mut answer = String::new();
-    s.read_to_string(&mut answer)?;
-    let (_, body) = answer
-        .split_once("\r\n\r\n")
-        .ok_or_else(|| io::Error::other("not an HTTP answer"))?;
-    serde_json::from_str(body).map_err(io::Error::other)
+    web::call(method, path, &access::token()?)
 }
 
 /// What the icon should show, or None if there should be none.

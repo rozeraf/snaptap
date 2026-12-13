@@ -9,15 +9,21 @@ import fcntl
 import glob
 import json
 import os
+import socket
 import struct
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
-EV_SYN, EV_KEY = 0, 1
+EV_SYN, EV_KEY, EV_REL = 0, 1, 2
 A, D, LEFT, RIGHT = 30, 32, 105, 106
-UI_SET_EVBIT, UI_SET_KEYBIT, UI_DEV_SETUP, UI_DEV_CREATE = 0x40045564, 0x40045565, 0x405C5503, 0x5501
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT = 0x40045564, 0x40045565, 0x40045566
+UI_DEV_SETUP, UI_DEV_CREATE = 0x405C5503, 0x5501
+SOCKET = "/run/snaptap/token.sock"
+# Connects to the socket given as an argument and prints what it gets.
+READ_TOKEN = "import socket, sys; s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); print(s.recv(99).decode())"
 EVENT = struct.Struct("qqHHi")
 INSTALLED = [
     "/usr/local/bin/snaptap",
@@ -28,10 +34,25 @@ INSTALLED = [
 ]
 
 
-def api(path, method="GET"):
-    req = urllib.request.Request("http://127.0.0.1:7878" + path, method=method)
+def token():
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(SOCKET)
+        return s.recv(99).decode()
+
+
+def api(path, method="GET", token_=None):
+    headers = {"X-Token": token() if token_ is None else token_}
+    req = urllib.request.Request("http://127.0.0.1:7878" + path, method=method, headers=headers)
     with urllib.request.urlopen(req, timeout=5) as r:
         return json.load(r)
+
+
+def status_without_token(path):
+    try:
+        api(path, token_="")
+        return 200
+    except urllib.error.HTTPError as e:
+        return e.code
 
 
 def wait(what, check):
@@ -45,12 +66,16 @@ def wait(what, check):
     sys.exit(f"timed out: {what}")
 
 
-def create_keyboard():
+def create_keyboard(product, name, pointer=False):
     fd = os.open("/dev/uinput", os.O_WRONLY)
     fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
     for key in (A, D, LEFT, RIGHT):
         fcntl.ioctl(fd, UI_SET_KEYBIT, key)
-    fcntl.ioctl(fd, UI_DEV_SETUP, struct.pack("HHHH80sI", 3, 0x1111, 0x2222, 1, b"Test Keyboard", 0))
+    if pointer:
+        fcntl.ioctl(fd, UI_SET_EVBIT, EV_REL)
+        for axis in (0, 1):
+            fcntl.ioctl(fd, UI_SET_RELBIT, axis)
+    fcntl.ioctl(fd, UI_DEV_SETUP, struct.pack("HHHH80sI", 3, 0x1111, product, 1, name, 0))
     fcntl.ioctl(fd, UI_DEV_CREATE)
     return fd
 
@@ -89,9 +114,20 @@ def expect(what, got, wanted):
 def main():
     if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
         sys.exit(__doc__)
-    keyboard = create_keyboard()
+    keyboard = create_keyboard(0x2222, b"Test Keyboard")
+    combined = create_keyboard(0x3333, b"Test Keyboard With Touchpad", pointer=True)
+    os.chmod(sys.argv[1], 0o777)
     subprocess.run([sys.argv[1], "install"], check=True)
     wait("keyboard grabbed", lambda: any(d["id"] == "1111:2222" and d["grabbed"] for d in api("/api/state")["devices"]))
+    expect("a keyboard that moves the pointer is left alone",
+           [d["id"] for d in api("/api/state")["devices"] if d["id"] == "1111:3333"], [])
+    os.close(combined)
+    expect("binary only writable for root", oct(os.stat(INSTALLED[0]).st_mode & 0o777), "0o755")
+    for path in ("/api/state", "/api/live"):
+        expect(path + " needs the token", status_without_token(path), 401)
+    other = subprocess.run(["runuser", "-u", "nobody", "--", "python3", "-c", READ_TOKEN, SOCKET],
+                           capture_output=True, text=True, check=True)
+    expect("other users don't get the token", other.stdout.strip(), "")
     path = wait("virtual keyboard", lambda: node("SnapTap Virtual Keyboard"))
     output = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
 

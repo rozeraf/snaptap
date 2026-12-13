@@ -1,30 +1,20 @@
-//! The installer window: where to install, and which shortcuts and autostart to create.
+//! The installer window: whether to start with Windows and create a desktop shortcut.
 
 use std::cell::Cell;
 use std::sync::Mutex;
 use std::{mem, ptr, thread};
 
+use super::data;
 use super::ffi::*;
 use super::install::{self, Options};
-use super::install_path;
 use crate::lang::Lang;
 
-const ID_PATH: i32 = 10;
-const ID_BROWSE: i32 = 11;
 const ID_AUTOSTART: i32 = 12;
 const ID_DESKTOP: i32 = 13;
 const ID_RUN: i32 = 14;
 const ID_STATUS: i32 = 15;
 /// Everything to block while installing.
-const INPUTS: [i32; 7] = [
-    ID_PATH,
-    ID_BROWSE,
-    ID_AUTOSTART,
-    ID_DESKTOP,
-    ID_RUN,
-    IDOK,
-    IDCANCEL,
-];
+const INPUTS: [i32; 5] = [ID_AUTOSTART, ID_DESKTOP, ID_RUN, IDOK, IDCANCEL];
 /// The installing thread has finished; its result is in RESULT.
 const WM_DONE: u32 = WM_APP + 3;
 
@@ -39,8 +29,6 @@ thread_local! {
 pub fn show(current: &Options) -> bool {
     // SAFETY: plain Win32 calls on this thread; all strings outlive the calls using them.
     unsafe {
-        // The folder picker needs COM.
-        CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED);
         let dpi = GetDpiForSystem() as i32;
         let px = |v: i32| v * dpi / 96;
         let instance = GetModuleHandleW(ptr::null());
@@ -70,7 +58,7 @@ pub fn show(current: &Options) -> bool {
             left: 0,
             top: 0,
             right: px(480),
-            bottom: px(292),
+            bottom: px(260),
         };
         AdjustWindowRectEx(&mut r, WS_FIXED_WINDOW, 0, 0);
         let (w, h) = (r.right - r.left, r.bottom - r.top);
@@ -114,9 +102,8 @@ pub fn show(current: &Options) -> bool {
         };
         let (normal, title) = (font(12, 400), font(21, 600));
         let add = |class: &str, text: &str, style: u32, id: i32, [x, y, w, h]: [i32; 4]| {
-            let ex = if class == "EDIT" { WS_EX_CLIENTEDGE } else { 0 };
             let c = CreateWindowExW(
-                ex,
+                0,
                 wide(class).as_ptr(),
                 wide(text).as_ptr(),
                 WS_CHILD_VISIBLE | style,
@@ -156,34 +143,15 @@ pub fn show(current: &Options) -> bool {
             ),
         );
         add("STATIC", about, 0, 0, [88, 51, 368, 18]);
-        add(
-            "STATIC",
-            lang.pick("Install to:", "Папка:"),
-            0,
-            0,
-            [24, 92, 432, 18],
-        );
-        let dir = current.dir.to_string_lossy();
-        add(
-            "EDIT",
-            &dir,
-            ES_AUTOHSCROLL | WS_TABSTOP,
-            ID_PATH,
-            [24, 112, 336, 25],
-        );
-        add(
-            "BUTTON",
-            lang.pick("Browse…", "Обзор…"),
-            WS_TABSTOP,
-            ID_BROWSE,
-            [368, 111, 88, 27],
-        );
+        let dir = data::program_files().join("snaptap");
+        let folder = format!("{} {}", lang.pick("Folder:", "Папка:"), dir.display());
+        add("STATIC", &folder, 0, 0, [24, 92, 432, 18]);
         for (id, text, on, y) in [
             (
                 ID_AUTOSTART,
                 lang.pick("Start with Windows", "Запускать вместе с Windows"),
                 current.autostart,
-                152,
+                120,
             ),
             (
                 ID_DESKTOP,
@@ -192,7 +160,7 @@ pub fn show(current: &Options) -> bool {
                     "Создать ярлык на рабочем столе",
                 ),
                 current.desktop,
-                178,
+                146,
             ),
         ] {
             let c = add(
@@ -204,14 +172,17 @@ pub fn show(current: &Options) -> bool {
             );
             SendMessageW(c, BM_SETCHECK, usize::from(on), 0);
         }
-        add("STATIC", "", 0, ID_STATUS, [24, 212, 432, 18]);
-        add(
-            "BUTTON",
-            lang.pick("Run without installing", "Запустить без установки"),
-            WS_TABSTOP,
-            ID_RUN,
-            [24, 246, 168, 29],
-        );
+        add("STATIC", "", 0, ID_STATUS, [24, 180, 432, 18]);
+        // With an installation there is nothing to try out, and its files are read-only.
+        if !updating {
+            add(
+                "BUTTON",
+                lang.pick("Run without installing", "Запустить без установки"),
+                WS_TABSTOP,
+                ID_RUN,
+                [24, 214, 168, 29],
+            );
+        }
         let ok = add(
             "BUTTON",
             if updating {
@@ -221,7 +192,7 @@ pub fn show(current: &Options) -> bool {
             },
             BS_DEFPUSHBUTTON | WS_TABSTOP,
             IDOK,
-            [252, 246, 112, 29],
+            [252, 214, 112, 29],
         );
         SendMessageW(ok, BCM_SETSHIELD, 0, isize::from(!install::is_admin()));
         add(
@@ -229,7 +200,7 @@ pub fn show(current: &Options) -> bool {
             lang.pick("Cancel", "Отмена"),
             WS_TABSTOP,
             IDCANCEL,
-            [372, 246, 84, 29],
+            [372, 214, 84, 29],
         );
         ShowWindow(hwnd, SW_SHOWNORMAL);
         SetFocus(ok);
@@ -245,66 +216,15 @@ pub fn show(current: &Options) -> bool {
     RUN_ONCE.get()
 }
 
-fn path_text(hwnd: Handle) -> String {
-    let mut buf = [0u16; 512];
-    // SAFETY: buf holds 512 characters.
-    unsafe { GetWindowTextW(GetDlgItem(hwnd, ID_PATH), buf.as_mut_ptr(), 512) };
-    from_wide(&buf)
-}
-
 fn set_text(hwnd: Handle, id: i32, text: &str) {
     // SAFETY: the string outlives the call.
     unsafe { SetWindowTextW(GetDlgItem(hwnd, id), wide(text).as_ptr()) };
 }
 
-fn browse(hwnd: Handle) {
-    let title = wide(Lang::current().pick(
-        "Choose where to put the snaptap folder",
-        "Выберите, где создать папку snaptap",
-    ));
-    let mut name = [0u16; 260];
-    let mut path = [0u16; 260];
-    let info = BrowseInfo {
-        owner: hwnd,
-        root: ptr::null(),
-        display_name: name.as_mut_ptr(),
-        title: title.as_ptr(),
-        flags: BIF_FOLDERS,
-        callback: ptr::null(),
-        lparam: 0,
-        image: 0,
-    };
-    // SAFETY: info and its buffers (MAX_PATH long) outlive the calls; the list is freed once.
-    let picked = unsafe {
-        let list = SHBrowseForFolderW(&info);
-        if list.is_null() {
-            return;
-        }
-        let ok = SHGetPathFromIDListW(list, path.as_mut_ptr()) != 0;
-        CoTaskMemFree(list);
-        ok
-    };
-    if picked && let Some(dir) = install_path(&from_wide(&path)) {
-        set_text(hwnd, ID_PATH, &dir);
-    }
-}
-
 fn start(hwnd: Handle) {
-    let Some(dir) = install_path(&path_text(hwnd)) else {
-        install::report(
-            Lang::current().pick(
-                "Enter a folder on a local drive, for example C:\\Program Files\\snaptap.",
-                "Укажите папку на локальном диске, например C:\\Program Files\\snaptap.",
-            ),
-            true,
-        );
-        return;
-    };
-    set_text(hwnd, ID_PATH, &dir);
     // SAFETY: plain call.
     let checked = |id| unsafe { SendMessageW(GetDlgItem(hwnd, id), BM_GETCHECK, 0, 0) == 1 };
     let options = Options {
-        dir: dir.into(),
         autostart: checked(ID_AUTOSTART),
         desktop: checked(ID_DESKTOP),
         user: None,
@@ -343,7 +263,6 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
         match msg {
             WM_COMMAND => match (wparam & 0xFFFF) as i32 {
                 IDOK => start(hwnd),
-                ID_BROWSE => browse(hwnd),
                 ID_RUN => {
                     RUN_ONCE.set(true);
                     DestroyWindow(hwnd);

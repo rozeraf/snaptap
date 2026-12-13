@@ -82,8 +82,7 @@ fn product_string(path: &str) -> Option<String> {
         return None;
     }
     let mut buf = [0u16; 128];
-    // SAFETY: buf is 256 bytes; h is valid until closed below.
-    let ok = unsafe { HidD_GetProductString(h, buf.as_mut_ptr().cast(), 256) } != 0;
+    let ok = hid_product_string(h, &mut buf).is_ok();
     // SAFETY: h is valid.
     unsafe { CloseHandle(h) };
     let name = from_wide(&buf).trim().to_owned();

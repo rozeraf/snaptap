@@ -32,10 +32,13 @@ back. Pairs are independent, so `W`/`S` doesn't affect `A`/`D`.
 
 1. Download [**snaptap-windows-x86_64.exe**](https://github.com/rozeraf/snaptap/releases/latest/download/snaptap-windows-x86_64.exe) and run it.
 2. The exe is not signed, so SmartScreen may stop it: **More info → Run anyway**.
-3. Pick the folder, autostart and a desktop shortcut, or run it without installing.
+3. Pick autostart and a desktop shortcut, or run it without installing.
+
+If Smart App Control is on in Windows 11, it blocks unsigned programs and has no exceptions. An antivirus may raise a
+false alarm too: snaptap hooks the keyboard and runs as administrator.
 
 It asks for admin rights because snap tap otherwise can't work in windows that run as administrator.
-Tested on Windows 11, 64-bit.
+Made for 64-bit Windows 10 and 11; installing and using it was tested on Windows 11.
 
 ### Linux
 
@@ -64,7 +67,7 @@ Download the new version and do the same again. Your settings stay.
 - **Tray icon:** coloured while snap tap is on, grey while it is off. Click it to open the settings, right-click to
   switch snap tap or stop snaptap. Windows 11 hides new icons behind the `^` arrow; drag it out.
 - **Settings:** open in a window of their own if you have Chrome, Chromium, Edge, Brave or Vivaldi, otherwise in your
-  browser. They always work at <http://localhost:7878> too.
+  browser. Open them from the tray icon or the app menu: the address alone lets nobody in.
 - **Pairs:** click two keys on the keyboard to pair them. In the list, click a key to change it, name a pair or remove it.
 - **On/off:** the switch at the top. Snaptap remembers it across restarts.
 - **Devices:** shows which device each key press comes from. On Linux you can switch snap tap off for single devices,
@@ -97,7 +100,7 @@ Something else? [Open an issue](https://github.com/rozeraf/snaptap/issues) and a
 |---|---|---|
 | Settings | `C:\ProgramData\snaptap\config.json` | `/etc/snaptap/config.json` |
 | Log | `snaptap.log` in the same folder | `journalctl -u snaptap` |
-| After editing the settings by hand | stop and start snaptap | `sudo systemctl reload snaptap` |
+| After editing the settings by hand | stop and start snaptap (edit as administrator) | `sudo systemctl reload snaptap` |
 
 ## How it works
 
@@ -107,12 +110,14 @@ the resulting keys too.
 **Linux:** evdev and uinput. The daemon grabs the keyboards exclusively and forwards their events through a virtual
 one, which takes root. Keyboards plugged in later are grabbed automatically.
 
-The settings page is served on 127.0.0.1 only and rejects requests from other web sites. It has no password: any program
-running on your computer can change the settings.
+**Security:** the settings page shows key presses, so it is served to this computer only, and only to whoever opened it
+through snaptap. Other web sites, other users and sandboxed programs get no access. It can't protect you from a program
+running under your own account, which can get access the way you do. Key presses are never recorded or sent anywhere.
+Found a vulnerability? Tell us in the [issues](https://github.com/rozeraf/snaptap/issues).
 
-## QMK / VIA keyboards (experimental)
+## QMK / VIA keyboards (experimental, Linux only)
 
-If a keyboard exposes a QMK raw HID (VIA) interface, the UI offers its own layout as a tab next to *Standard*:
+If a keyboard exposes a QMK raw HID (VIA) interface, the UI offers its own layout as a tab next to *ANSI* and *ISO*:
 the physical layout comes from the [VIA keyboard database](https://github.com/the-via/keyboards) (served by usevia.app)
 and the key behind each position is read from layer 0 of the keyboard's dynamic keymap over hidraw.
 
@@ -126,7 +131,7 @@ and the key behind each position is read from layer 0 of the keyboard's dynamic 
 ## Command line
 
 ```text
-snaptap.exe install --dir D:\Apps\snaptap --desktop --no-autostart
+snaptap.exe install --desktop --no-autostart
 snaptap.exe uninstall --delete-config
 
 sudo snaptap install
@@ -148,4 +153,4 @@ cargo build --release --target x86_64-pc-windows-gnu
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Licenses of the libraries used: [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::{io, mem, ptr, thread};
 
+use super::data;
 use super::ffi::*;
 use super::install::{self, open_ui};
 use super::raw;
@@ -332,7 +333,13 @@ fn message_window(instance: Handle) -> io::Result<Handle> {
 /// `interactive`: started by the user, so open the web UI.
 pub fn run(interactive: bool) -> ExitCode {
     let config_path = config::path();
-    let shared = Arc::new(Shared::new(Config::load(&config_path), config_path));
+    let shared = match Shared::new(Config::load(&config_path), config_path) {
+        Ok(s) => Arc::new(s),
+        Err(e) => {
+            eprintln!("Cannot create an access token: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     // A second instance would install a second hook; the port tells us one is running.
     if !web::spawn(shared.clone()) {
         eprintln!("snaptap seems to be running already: {}", web::url());
@@ -341,6 +348,9 @@ pub fn run(interactive: bool) -> ExitCode {
             return ExitCode::SUCCESS;
         }
         return ExitCode::FAILURE;
+    }
+    if let Err(e) = data::save_token(&shared.token) {
+        eprintln!("The web UI can't be opened, its token was not saved: {e}");
     }
     if interactive {
         thread::spawn(open_ui);
@@ -374,11 +384,9 @@ pub fn run(interactive: bool) -> ExitCode {
     }));
     match message_window(instance) {
         Ok(hwnd) => {
-            // SAFETY: hwnd is our window.
-            if unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) } == 0 {
+            if let Err(e) = watch_session(hwnd) {
                 eprintln!(
-                    "No session notifications ({}); held keys may stick after locking the screen.",
-                    io::Error::last_os_error()
+                    "No session notifications ({e}); held keys may stick after locking the screen."
                 );
             }
             if let Err(e) = raw::register(hwnd) {
