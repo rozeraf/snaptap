@@ -28,6 +28,7 @@ const EV_REP: u16 = 0x14;
 const EV_MAX: usize = 0x1f;
 const KEY_MAX: usize = 0x2ff;
 const SYN_REPORT: u16 = 0;
+const SYN_DROPPED: u16 = 3;
 const BUS_USB: u16 = 0x03;
 const INPUT_DIR: &str = "/dev/input";
 const VIRTUAL_NAME: &str = "SnapTap Virtual Keyboard";
@@ -133,14 +134,20 @@ fn device_id(f: &File) -> String {
     format!("{:04x}:{:04x}", id.vendor, id.product)
 }
 
+/// The keys held on a device. The kernel also drops the device's unread key events, as
+/// they are older than this.
+fn pressed_keys(f: &File) -> Option<[u8; KEY_MAX / 8 + 1]> {
+    let mut keys = [0u8; KEY_MAX / 8 + 1];
+    // SAFETY: buffer length matches the request.
+    let r = unsafe { libc::ioctl(f.as_raw_fd(), eviocgkey(keys.len()), keys.as_mut_ptr()) };
+    (r >= 0).then_some(keys)
+}
+
 /// Grabbing while a key is held would swallow its release, so the compositor
 /// would see it stuck (e.g. the Enter that launched us). Wait up to 1 s.
 fn wait_keys_released(f: &File) {
-    let mut keys = [0u8; KEY_MAX / 8 + 1];
     for _ in 0..100 {
-        // SAFETY: buffer length matches the request.
-        let r = unsafe { libc::ioctl(f.as_raw_fd(), eviocgkey(keys.len()), keys.as_mut_ptr()) };
-        if r < 0 || keys.iter().all(|&b| b == 0) {
+        if pressed_keys(f).is_none_or(|keys| keys.iter().all(|&b| b == 0)) {
             return;
         }
         thread::sleep(Duration::from_millis(10));
@@ -524,6 +531,32 @@ impl Daemon {
         Ok(true)
     }
 
+    /// Catches up with the keyboards after the kernel dropped events, which may have
+    /// included key releases.
+    fn resync(&mut self) -> io::Result<()> {
+        let states: Vec<_> = self
+            .kbds
+            .iter()
+            .filter_map(|k| pressed_keys(&k.file))
+            .collect();
+        let now: Vec<bool> = (0..self.held.len())
+            .map(|code| states.iter().any(|keys| test_bit(keys, code)))
+            .collect();
+        // Releases first, so a key released meanwhile doesn't count as the opposing one.
+        for ev in [Ev::Up, Ev::Down] {
+            let down = ev == Ev::Down;
+            for (code, &is_down) in now.iter().enumerate() {
+                if is_down == down && self.held[code] != down {
+                    self.held[code] = down;
+                    for (code, e) in self.tap.handle(code as u16, ev).into_iter().flatten() {
+                        self.out.key(code, e)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn poll_input(&mut self) -> io::Result<()> {
         let mut pfds: Vec<libc::pollfd> = std::iter::once(&self.ino)
             .chain(self.kbds.iter().map(|k| &k.file))
@@ -539,6 +572,7 @@ impl Daemon {
         }
 
         let mut dead = Vec::new();
+        let mut dropped = false;
         let mut pressed: Option<(PathBuf, u16)> = None;
         let mut buf = [0u8; mem::size_of::<libc::input_event>()];
         for (i, (pfd, kbd)) in pfds[1..].iter().zip(&self.kbds).enumerate() {
@@ -581,10 +615,14 @@ impl Daemon {
                             self.out.key(code, e)?;
                         }
                     }
-                    EV_SYN => {} // we emit our own SYN
+                    EV_SYN => dropped |= ev.code == SYN_DROPPED, // we emit our own SYN
                     _ => self.out.emit(ev.type_, ev.code, ev.value)?,
                 }
             }
+        }
+
+        if dropped {
+            self.resync()?;
         }
 
         if !dead.is_empty() {

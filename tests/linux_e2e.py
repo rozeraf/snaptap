@@ -9,6 +9,7 @@ import fcntl
 import glob
 import json
 import os
+import signal
 import socket
 import struct
 import subprocess
@@ -134,6 +135,18 @@ def main():
     typed = [(A, 1), (D, 1), (D, 0), (A, 0)]
     expect("D releases A, then A returns", type_keys(keyboard, output, typed),
            [(A, 1), (A, 0), (D, 1), (D, 0), (A, 1), (A, 0)])
+
+    # While snaptap can't read, more events arrive than the kernel keeps, A's release among them.
+    expect("A is held", type_keys(keyboard, output, [(A, 1)]), [(A, 1)])
+    pid = int(subprocess.run(["systemctl", "show", "--property=MainPID", "--value", "snaptap"],
+                             capture_output=True, text=True, check=True).stdout)
+    os.kill(pid, signal.SIGSTOP)
+    for code, value in [(A, 0)] + [(LEFT, 1), (LEFT, 0)] * 500:
+        os.write(keyboard, EVENT.pack(0, 0, EV_KEY, code, value) + EVENT.pack(0, 0, EV_SYN, 0, 0))
+    os.kill(pid, signal.SIGCONT)
+    got = type_keys(keyboard, output, [])
+    expect("A doesn't stick after lost events", [e for e in got if e[0] == A], [(A, 0)])
+
     api("/api/disable", "POST")
     wait("keyboard released", lambda: not api("/api/state")["devices"])
     expect("nothing comes through while off", type_keys(keyboard, output, typed), [])
